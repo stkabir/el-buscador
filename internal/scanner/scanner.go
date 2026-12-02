@@ -3,6 +3,7 @@
 package scanner
 
 import (
+	"bytes"
 	"container/heap"
 	"context"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -28,6 +30,10 @@ const (
 	// maxTreeChildren limita cada nivel del mapa: lo demás no se distinguiría a simple
 	// vista y se junta en Other.
 	maxTreeChildren = 40
+
+	// De dónde salió el árbol: el recorrido normal o la lectura directa del MFT.
+	methodWalk = "walk"
+	methodMft  = "mft"
 )
 
 // Entry es un archivo o carpeta. Size es lo que ocupa en disco y Cloud lo que
@@ -78,19 +84,23 @@ type Options struct {
 
 // Summary resume un escaneo terminado.
 type Summary struct {
-	Root       string   `json:"root"`
-	Size       int64    `json:"size"`
-	Cloud      int64    `json:"cloud"`
-	Files      int64    `json:"files"`
-	Dirs       int64    `json:"dirs"`
-	HardLinks  int64    `json:"hardLinks"`
-	Links      int64    `json:"links"`
-	Unreadable int64    `json:"unreadable"`
+	Root       string `json:"root"`
+	Size       int64  `json:"size"`
+	Cloud      int64  `json:"cloud"`
+	Files      int64  `json:"files"`
+	Dirs       int64  `json:"dirs"`
+	HardLinks  int64  `json:"hardLinks"`
+	Links      int64  `json:"links"`
+	Unreadable int64  `json:"unreadable"`
+	// Samples trae ejemplos de carpetas que no se pudieron leer, si hubo.
 	Samples    []string `json:"samples"`
 	Elevated   bool     `json:"elevated"`
 	DurationMs int64    `json:"durationMs"`
-	TopFiles   []Entry  `json:"topFiles"`
-	TopDirs    []Entry  `json:"topDirs"`
+	// Method dice cómo se levantó el árbol: "walk" recorriendo carpetas o "mft"
+	// leyendo el índice de NTFS directo.
+	Method   string  `json:"method"`
+	TopFiles []Entry `json:"topFiles"`
+	TopDirs  []Entry `json:"topDirs"`
 }
 
 // Listing es el contenido de una carpeta. Solo guarda sus archivos más grandes;
@@ -127,6 +137,22 @@ func (t *Tracker) Snapshot() Progress {
 	return p
 }
 
+// Count registra lo que va apareciendo: una carpeta o un archivo con su espacio
+// en disco. Lo usa la lectura del MFT, que avanza registro a registro.
+func (t *Tracker) Count(isDir bool, size int64) {
+	if isDir {
+		t.dirs.Add(1)
+		return
+	}
+	t.files.Add(1)
+	t.size.Add(size)
+}
+
+// SetCurrent fija la ruta que se muestra mientras avanza.
+func (t *Tracker) SetCurrent(path string) {
+	t.current.Store(&path)
+}
+
 // Result guarda el árbol de un escaneo para poder navegarlo.
 type Result struct {
 	candidates []Candidate
@@ -150,7 +176,7 @@ func (r *Result) Listing(path string) (Listing, error) {
 	listing := Listing{
 		Entry:      n.entry(),
 		Dirs:       make([]Entry, 0, len(n.children)),
-		FileItems:  make([]Entry, 0, len(n.files)),
+		FileItems:  make([]Entry, 0, min(len(n.files), dirFilesLimit)),
 		OtherFiles: n.otherFiles,
 		OtherSize:  n.otherSize,
 	}
@@ -160,7 +186,7 @@ func (r *Result) Listing(path string) (Listing, error) {
 	for _, child := range n.children {
 		listing.Dirs = append(listing.Dirs, child.entry())
 	}
-	for _, file := range n.files {
+	for _, file := range n.files[:min(len(n.files), dirFilesLimit)] {
 		listing.FileItems = append(listing.FileItems, Entry{
 			Name:  file.name,
 			Path:  n.join(file.name),
@@ -203,7 +229,8 @@ func (n *node) tree(depth int) TreeNode {
 		}
 		children = append(children, child.tree(next))
 	}
-	for _, file := range n.files {
+	// Lo que pasa de dirFilesLimit ya viene sumado en otherSize.
+	for _, file := range n.files[:min(len(n.files), dirFilesLimit)] {
 		if file.size > 0 {
 			children = append(children, TreeNode{Name: file.name, Path: n.join(file.name), Size: file.size})
 		}
@@ -233,6 +260,191 @@ func (r *Result) WalkDirs(visit func(Entry) bool) {
 		}
 	}
 	walk(r.root)
+}
+
+// FileSpec es un archivo del índice, para quien vaya a leer su contenido después.
+type FileSpec struct {
+	// Path es la ruta completa y Size el tamaño del contenido, contando la parte
+	// que falta por descargar.
+	Path string
+	Size int64
+	// CloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
+	// descargaría, así que quien lea contenido debe saltarlo.
+	CloudOnly bool
+}
+
+// WalkFiles recorre todos los archivos del índice, también los que un Listing no
+// muestra. Si visit devuelve false, se detiene.
+func (r *Result) WalkFiles(visit func(FileSpec) bool) {
+	var walk func(*node) bool
+	walk = func(n *node) bool {
+		for _, file := range n.files {
+			if !visit(FileSpec{
+				Path:      n.join(file.name),
+				Size:      file.size + file.cloud,
+				CloudOnly: file.cloudOnly,
+			}) {
+				return false
+			}
+		}
+		for _, child := range n.children {
+			if !walk(child) {
+				return false
+			}
+		}
+		return true
+	}
+	walk(r.root)
+}
+
+// defaultNameLimit es el tope de resultados de una búsqueda por nombre. Con más,
+// la lista deja de caber en la pantalla y no aporta nada.
+const defaultNameLimit = 200
+
+// NameFilter ajusta una búsqueda por nombre sobre el índice.
+type NameFilter struct {
+	// Query es el texto que debe contener el nombre; vacío vale cualquier nombre.
+	Query string
+	// MinSize deja fuera lo que pesa igual o menos: su tamaño en disco más la parte
+	// que falta por descargar.
+	MinSize int64
+	// Exts son extensiones, con o sin punto, en cualquier mayúscula. Solo filtra
+	// archivos: con un filtro de extensión no aparecen carpetas.
+	Exts []string
+	// Limit es el tope de resultados; 0 usa defaultNameLimit.
+	Limit int
+}
+
+// NameMatch es el resultado de una búsqueda por nombre.
+type NameMatch struct {
+	Results []Entry `json:"results"`
+	// Total es cuántas coincidencias hay en total, incluidas las que no caben.
+	Total     int64 `json:"total"`
+	Truncated bool  `json:"truncated"`
+}
+
+// SearchName busca archivos y carpetas por nombre en el índice del escaneo, del más
+// pesado al más ligero. No distingue mayúsculas de minúsculas; los acentos y otros
+// signos fuera del ASCII sí cuentan. Solo lee: el árbol no cambia después del
+// escaneo, así que puede correr sin candado.
+func (r *Result) SearchName(filter NameFilter) NameMatch {
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = defaultNameLimit
+	}
+	foldedQuery, nonASCII := asciiFold(nil, filter.Query)
+	queryASCII := !nonASCII
+	var lowerQuery string
+	if nonASCII {
+		// Con acentos u otros signos en la consulta, la comparación usa el pliegue
+		// completo de Unicode, que es más lento pero preciso.
+		lowerQuery = strings.ToLower(filter.Query)
+	}
+	exts := make(map[string]bool, len(filter.Exts))
+	for _, ext := range filter.Exts {
+		exts[strings.ToLower(strings.TrimPrefix(ext, "."))] = true
+	}
+	onlyFiles := len(exts) > 0
+
+	match := NameMatch{}
+	best := make(entryHeap, 0, limit)
+	scratch := make([]byte, 0, 256)
+	nameMatches := func(name string) bool {
+		if filter.Query == "" {
+			return true
+		}
+		// Camino rápido: igual al texto tal cual.
+		if strings.Contains(name, filter.Query) {
+			return true
+		}
+		folded, _ := asciiFold(scratch, name)
+		if queryASCII {
+			return bytes.Contains(folded, foldedQuery)
+		}
+		return strings.Contains(strings.ToLower(name), lowerQuery)
+	}
+
+	var walk func(*node)
+	walk = func(n *node) {
+		for _, child := range n.children {
+			key := child.totalSize + child.totalCloud
+			if !onlyFiles && key >= filter.MinSize && nameMatches(child.name) {
+				match.Total++
+				heap.Push(&best, child.entry())
+				if len(best) > limit {
+					heap.Pop(&best)
+				}
+			}
+			walk(child)
+		}
+		for _, file := range n.files {
+			key := file.size + file.cloud
+			if key < filter.MinSize {
+				continue
+			}
+			if onlyFiles {
+				ext := strings.TrimPrefix(filepath.Ext(file.name), ".")
+				if !exts[strings.ToLower(ext)] {
+					continue
+				}
+			}
+			if !nameMatches(file.name) {
+				continue
+			}
+			match.Total++
+			heap.Push(&best, Entry{
+				Name: file.name, Path: n.join(file.name),
+				Size: file.size, Cloud: file.cloud, Files: 1,
+			})
+			if len(best) > limit {
+				heap.Pop(&best)
+			}
+		}
+	}
+	walk(r.root)
+
+	match.Results = make([]Entry, len(best))
+	for i := len(best) - 1; i >= 0; i-- {
+		match.Results[i] = heap.Pop(&best).(Entry)
+	}
+	slices.SortFunc(match.Results, func(a, b Entry) int {
+		return compareDesc(a.Size+a.Cloud, b.Size+b.Cloud)
+	})
+	match.Truncated = match.Total > int64(len(match.Results))
+	return match
+}
+
+// asciiFold escribe en dst una copia de s con las mayúsculas ASCII en minúsculas,
+// sin distinguir acentos ni otros signos. Devuelve el búfer y si s quedó fuera del
+// ASCII: en ese caso el pliegue no es completo y quien compara debe decidir qué hacer.
+func asciiFold(dst []byte, s string) ([]byte, bool) {
+	dst = dst[:0]
+	nonASCII := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= utf8.RuneSelf {
+			nonASCII = true
+		} else if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst, nonASCII
+}
+
+// entryHeap guarda los mejores por tamaño: montículo de mínimos sobre lo que pesa
+// en disco más la parte que falta por descargar.
+type entryHeap []Entry
+
+func (h entryHeap) Len() int           { return len(h) }
+func (h entryHeap) Less(i, j int) bool { return h[i].Size+h[i].Cloud < h[j].Size+h[j].Cloud }
+func (h entryHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *entryHeap) Push(x any)        { *h = append(*h, x.(Entry)) }
+func (h *entryHeap) Pop() any {
+	old := *h
+	last := old[len(old)-1]
+	*h = old[:len(old)-1]
+	return last
 }
 
 // Lookup devuelve la carpeta indicada, si el escaneo la encontró.
@@ -285,6 +497,9 @@ func (r *Result) LastActivity(path string, exclude func(name string) bool) int64
 type fileEntry struct {
 	name        string
 	size, cloud int64
+	// cloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
+	// descargaría, así que quien lea contenido debe saltarlo.
+	cloudOnly bool
 }
 
 type node struct {
@@ -482,6 +697,7 @@ func ScanWith(ctx context.Context, root string, tracker *Tracker, options Option
 			Samples:    w.samples,
 			Elevated:   isElevated(),
 			DurationMs: time.Since(started).Milliseconds(),
+			Method:     methodWalk,
 			TopFiles:   topFiles,
 			TopDirs:    topDirs,
 		},
@@ -530,7 +746,7 @@ func (w *walker) read(n *node) {
 				return
 			}
 			size, cloud := measure(e.attrs, e.endOfFile, e.allocated)
-			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud})
+			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud, cloudOnly: e.attrs&cloudOnlyAttrs != 0})
 			n.ownFiles++
 			n.ownSize += size
 			n.ownCloud += cloud
@@ -555,15 +771,16 @@ func (w *walker) read(n *node) {
 		w.samplesMu.Unlock()
 	}
 
+	// La lista completa se conserva para buscar por nombre y por contenido. Solo la
+	// vista la recorta: lo demás queda resumido en otherFiles y otherSize.
 	slices.SortFunc(files, func(a, b fileEntry) int { return compareDesc(a.size+a.cloud, b.size+b.cloud) })
+	n.files = files
 	if len(files) > dirFilesLimit {
 		for _, file := range files[dirFilesLimit:] {
 			n.otherFiles++
 			n.otherSize += file.size
 		}
-		files = slices.Clone(files[:dirFilesLimit])
 	}
-	n.files = files
 }
 
 func (w *walker) addCandidate(candidate Candidate) {

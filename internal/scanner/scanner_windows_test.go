@@ -487,3 +487,115 @@ func TestTreePassThroughKeepsDepth(t *testing.T) {
 		t.Fatalf("debía llegar a lo que hay en ana: %+v", ana)
 	}
 }
+
+func TestSearchNameFindsBeyondListing(t *testing.T) {
+	root := t.TempDir()
+	// Un archivo chico que el Listing no muestra entre los 20 más grandes.
+	dir := filepath.Join(root, "Sub")
+	for i := range dirFilesLimit + 1 {
+		writeFile(t, filepath.Join(dir, fmt.Sprintf("%02d.bin", i)), 8192*(i+1))
+	}
+	writeFile(t, filepath.Join(dir, "pequeño-Factura.txt"), 512)
+	writeFile(t, filepath.Join(dir, "otra-cosa.txt"), 256)
+
+	result := scan(t, root)
+	match := result.SearchName(NameFilter{Query: "FACTURA"})
+	if match.Total != 1 || match.Truncated {
+		t.Fatalf("Total = %d, truncado = %v", match.Total, match.Truncated)
+	}
+	entry := match.Results[0]
+	if entry.Name != "pequeño-Factura.txt" || entry.IsDir || entry.Size != 512 {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if !strings.EqualFold(entry.Path, filepath.Join(dir, "pequeño-Factura.txt")) {
+		t.Fatalf("path = %s", entry.Path)
+	}
+
+	// Sin mayúsculas del texto original.
+	if got := result.SearchName(NameFilter{Query: "peQueño"}).Total; got != 1 {
+		t.Fatalf("por acento: Total = %d, quiero 1", got)
+	}
+	// El acento no es intercambiable con la letra plana.
+	if got := result.SearchName(NameFilter{Query: "pequeno"}).Total; got != 0 {
+		t.Fatalf("pequeno no debe coincidir con pequeño: Total = %d", got)
+	}
+}
+
+func TestSearchNameFoldersExtsAndLimits(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "Carpeta", "nota.txt"), 2048)
+	writeFile(t, filepath.Join(root, "grande.iso"), 3*mib)
+	writeFile(t, filepath.Join(root, "mediana.iso"), 2*mib)
+	writeFile(t, filepath.Join(root, "chica.iso"), 1024)
+	writeFile(t, filepath.Join(root, "video.MP4"), 2*mib)
+
+	result := scan(t, root)
+
+	// Las carpetas se encuentran por nombre, y el total cuenta todo.
+	match := result.SearchName(NameFilter{Query: "carpeta"})
+	if match.Total != 1 || !match.Results[0].IsDir {
+		t.Fatalf("carpeta: %+v", match.Results)
+	}
+
+	// Con filtro de extensión solo aparecen archivos, sin distinguir mayúsculas.
+	match = result.SearchName(NameFilter{Query: "", Exts: []string{".ISO", "mp4"}})
+	if match.Total != 4 {
+		t.Fatalf("con extensión: Total = %d, quiero 4", match.Total)
+	}
+	for _, entry := range match.Results {
+		if entry.IsDir {
+			t.Fatalf("una carpeta se coló con filtro de extensión: %+v", entry)
+		}
+	}
+	if match.Results[0].Name != "grande.iso" {
+		t.Fatalf("orden: primero = %s", match.Results[0].Name)
+	}
+
+	// El tamaño mínimo aplica al tamaño mostrado más la parte en la nube.
+	match = result.SearchName(NameFilter{MinSize: 2 * mib})
+	if got := match.Total; got != 3 {
+		t.Fatalf("con mínimo: Total = %d, quiero 3", got)
+	}
+
+	// El límite guarda los más pesados y avisa que quedó algo fuera.
+	match = result.SearchName(NameFilter{Exts: []string{"iso"}, Limit: 2})
+	if len(match.Results) != 2 || match.Results[0].Name != "grande.iso" || match.Results[1].Name != "mediana.iso" {
+		t.Fatalf("top: %+v", match.Results)
+	}
+	if !match.Truncated || match.Total != 3 {
+		t.Fatalf("truncado = %v, Total = %d", match.Truncated, match.Total)
+	}
+}
+
+func TestWalkFilesSeesEverything(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "uno.bin"), mib)
+	writeFile(t, filepath.Join(root, "dos.bin"), 256)
+	writeFile(t, filepath.Join(root, "Sub", "tres.bin"), 512)
+
+	var seen []string
+	var total int64
+	scan(t, root).WalkFiles(func(spec FileSpec) bool {
+		seen = append(seen, strings.TrimPrefix(spec.Path, root+`\`))
+		total += spec.Size
+		return true
+	})
+	slices.Sort(seen)
+	// El sort es case-sensitive: la S mayúscula va antes que las minúsculas.
+	if got := strings.Join(seen, ","); got != `Sub\tres.bin,dos.bin,uno.bin` {
+		t.Fatalf("vistos = %s", got)
+	}
+	if total < mib+512+256 {
+		t.Errorf("tamaños = %d, quiero al menos %d", total, mib+512+256)
+	}
+
+	// Si visit corta, ya no se ve nada más.
+	var stop []string
+	scan(t, root).WalkFiles(func(spec FileSpec) bool {
+		stop = append(stop, spec.Path)
+		return false
+	})
+	if len(stop) > 1 {
+		t.Errorf("no se detuvo: %d archivos", len(stop))
+	}
+}
