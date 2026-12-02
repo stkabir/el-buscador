@@ -1,6 +1,7 @@
 .task
 .wails
 bin
+el-buscador.exe
 frontend/dist
 frontend/node_modules
 frontend/bindings
