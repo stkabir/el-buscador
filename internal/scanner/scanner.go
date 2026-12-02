@@ -264,10 +264,11 @@ func (r *Result) WalkDirs(visit func(Entry) bool) {
 
 // FileSpec es un archivo del índice, para quien vaya a leer su contenido después.
 type FileSpec struct {
-	// Path es la ruta completa y Size el tamaño del contenido, contando la parte
-	// que falta por descargar.
+	// Path es la ruta completa, Size el tamaño del contenido y Allocated lo que
+	// ocupa en disco.
 	Path string
 	Size int64
+	Allocated int64
 	// CloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
 	// descargaría, así que quien lea contenido debe saltarlo.
 	CloudOnly bool
@@ -282,6 +283,7 @@ func (r *Result) WalkFiles(visit func(FileSpec) bool) {
 			if !visit(FileSpec{
 				Path:      n.join(file.name),
 				Size:      file.size + file.cloud,
+				Allocated: file.size,
 				CloudOnly: file.cloudOnly,
 			}) {
 				return false

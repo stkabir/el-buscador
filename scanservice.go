@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"el-buscador/internal/devtrash"
 	"el-buscador/internal/disk"
@@ -71,6 +75,25 @@ type ScanService struct {
 	generation int
 	// drive es el disco del último escaneo pedido, como "D:".
 	drive string
+	// previous guarda el árbol del escaneo anterior para comparar, y completed la
+	// hora en que terminó el escaneo vigente.
+	previous  *previousScan
+	completed time.Time
+	// growth guarda la comparación ya hecha, por generación del escaneo.
+	growth growthCache
+}
+
+// previousScan es el árbol de un escaneo anterior, con cuándo terminó.
+type previousScan struct {
+	result *scanner.Result
+	at     time.Time
+}
+
+// growthCache guarda la comparación de una generación para no repetirla.
+type growthCache struct {
+	generation int
+	computed   bool
+	report     GrowthReport
 }
 
 func (s *ScanService) isRunning() bool {
@@ -103,6 +126,11 @@ func (s *ScanService) Start(drive string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	tracker := &scanner.Tracker{}
 	catalog := rules.New(rules.EnvFromOS())
+	// El resultado vigente se vuelve el escaneo anterior: con el próximo terminado
+	// se puede comparar qué creció.
+	if s.result != nil {
+		s.previous = &previousScan{result: s.result, at: s.completed}
+	}
 	s.state, s.err, s.tracker, s.cancel, s.result = stateScanning, "", tracker, cancel, nil
 	s.generation++
 	s.drive = usage.Drive
@@ -140,6 +168,7 @@ func (s *ScanService) Start(drive string) error {
 				findings[finding.Path] = finding
 			}
 			s.state, s.result, s.catalog, s.report, s.findings = stateDone, result, catalog, report, findings
+			s.completed = time.Now()
 		}
 	}()
 	return nil
@@ -411,4 +440,143 @@ func (s *ScanService) scannedDrive() string {
 // lectura del índice NTFS: el escaneo rápido.
 func (s *ScanService) Elevated() bool {
 	return perf.Elevated()
+}
+
+// Umbrales de la comparación: los cambios de menos que esto no aparecen, para que
+// la lista no se llene de ruido.
+const (
+	growthMinimum = 1024 * 1024
+	growthLimit   = 200
+)
+
+// ScanChange es un archivo que apareció, creció, bajó o se fue entre el escaneo
+// anterior y el actual. Delta es el cambio en lo que ocupa en disco.
+type ScanChange struct {
+	Path   string `json:"path"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"` // "new" | "grew" | "shrank" | "gone"
+	Delta  int64  `json:"delta"`
+	Size   int64  `json:"size"`
+	Before int64  `json:"before"`
+}
+
+// GrowthReport es la comparación entre dos escaneos del mismo disco.
+type GrowthReport struct {
+	Available  bool                    `json:"available"`
+	PreviousAt int64                   `json:"previousAt"`
+	Total      int64                   `json:"total"`
+	Changes    []ScanChange            `json:"changes"`
+	Advice     map[string]rules.Advice `json:"advice"`
+	MoreCount  int64                   `json:"moreCount"`
+}
+
+// Changes compara el escaneo vigente con el anterior, archivo por archivo por
+// ruta. La comparación corre fuera del candado: los árboles ya no cambian, y el
+// resultado se guarda por generación para no repetirla.
+func (s *ScanService) Changes() GrowthReport {
+	s.mu.Lock()
+	if s.result == nil || s.previous == nil {
+		s.mu.Unlock()
+		return GrowthReport{}
+	}
+	if s.growth.computed && s.growth.generation == s.generation {
+		report := s.growth.report
+		s.mu.Unlock()
+		return report
+	}
+	before := s.previous.result
+	previousAt := s.previous.at
+	current := s.result
+	generation := s.generation
+	findings, catalog := s.findings, s.catalog
+	s.mu.Unlock()
+
+	report := GrowthReport{Available: true, Changes: []ScanChange{}, Advice: map[string]rules.Advice{}}
+	if before.Summary().Root != current.Summary().Root {
+		// Compararon discos o carpetas distintas: no hay comparación posible.
+		report.Available = false
+	} else {
+		report.PreviousAt = previousAt.Unix()
+		beforeSizes := make(map[string]int64, before.Summary().Files)
+		before.WalkFiles(func(spec scanner.FileSpec) bool {
+			beforeSizes[strings.ToLower(spec.Path)] = spec.Allocated
+			return true
+		})
+
+		var total, count int64
+		var shown []ScanChange
+		keep := func(change ScanChange) {
+			total += change.Delta
+			count++
+			if len(shown) < growthLimit {
+				shown = append(shown, change)
+			}
+		}
+		current.WalkFiles(func(spec scanner.FileSpec) bool {
+			key := strings.ToLower(spec.Path)
+			old, ok := beforeSizes[key]
+			if !ok {
+				if spec.Allocated >= growthMinimum {
+					keep(ScanChange{
+						Path: spec.Path, Name: filepath.Base(spec.Path), Kind: "new",
+						Delta: spec.Allocated, Size: spec.Allocated,
+					})
+				}
+				return true
+			}
+			delete(beforeSizes, key)
+			if delta := spec.Allocated - old; delta != 0 && abs(delta) >= growthMinimum {
+				kind := "grew"
+				if delta < 0 {
+					kind = "shrank"
+				}
+				keep(ScanChange{
+					Path: spec.Path, Name: filepath.Base(spec.Path), Kind: kind,
+					Delta: delta, Size: spec.Allocated, Before: old,
+				})
+			}
+			return true
+		})
+		// Lo que quedó en el mapa del escaneo anterior ya no está: se fue.
+		for path, old := range beforeSizes {
+			if old >= growthMinimum {
+				keep(ScanChange{Path: path, Name: filepath.Base(path), Kind: "gone", Delta: -old, Before: old})
+			}
+		}
+		slices.SortFunc(shown, func(a, b ScanChange) int {
+			switch {
+			case abs(a.Delta) > abs(b.Delta):
+				return -1
+			case abs(a.Delta) < abs(b.Delta):
+				return 1
+			}
+			return 0
+		})
+		report.Total = total
+		report.Changes = shown
+		report.MoreCount = count - int64(len(shown))
+		entries := make([]scanner.Entry, len(shown))
+		for i, change := range shown {
+			entries[i] = scanner.Entry{Name: change.Name, Path: change.Path, Size: change.Size, Files: 1}
+		}
+		for _, entry := range entries {
+			if finding, ok := findings[entry.Path]; ok {
+				report.Advice[entry.Path] = finding.Advice
+			} else if explained, ok := catalog.Explain(entry.Path, entry.IsDir); ok {
+				report.Advice[entry.Path] = explained
+			}
+		}
+	}
+
+	s.mu.Lock()
+	s.growth = growthCache{generation: generation, computed: true, report: report}
+	s.mu.Unlock()
+	return report
+}
+
+func abs(value int64) int64 {
+	if value < 0 {
+		return -value
+	}
+	return value
 }

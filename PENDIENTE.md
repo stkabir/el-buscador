@@ -64,6 +64,19 @@ Revisión real de Liberar espacio, solo lectura: `EL_BUSCADOR_REAL_FREEUP='C:\ru
 
 Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Funciones agregadas para el primer tester". Después: fase 5.
 
+## Qué creció desde el último escaneo (nueva, 2026-12-01)
+
+- **`ScanService.Changes()`** compara el escaneo vigente con el anterior, archivo por archivo por ruta (sin mayúsculas). Aparecen los cambios de 1 MB en adelante: **Nuevo** (antes no estaba), **Creció**/**Bajó** (su espacio en disco cambió) y **Se fue** (ya no está), ordenados del cambio más grande al más pequeño, con tope de 200 filas y contador de las que quedaron fuera. El total neto va en el encabezado con la hora del escaneo anterior (`ScanService.previous`, capturado al arrancar un escaneo nuevo, con `completed` guardado al terminar).
+- **La comparación se calcula una vez por generación** (`growthCache`) y se reusa: recorrer 2 millones de archivos por cada clic no es gratis. Sin escaneo anterior o con raíces distintas, `available` va en falso y la pestaña ni aparece (el front la pide con `Changes()` al montar resultados).
+- **La métrica es lo que ocupa en disco** (`FileSpec.Allocated`, campo nuevo): un archivo que se va a la nube aparece como "Bajó", que es lo que le importa al disco. La vista es `frontend/src/growth.tsx` con insignias por tipo y los chips de semáforo de siempre.
+- **E2E**: `scripts/e2e-growth.mjs` escanea un fixture, lo cambia (un archivo crece, otro se va, llega uno nuevo), re-escanea con el botón de la UI y comprueba la lista.
+- **Límites conocidos**: el escaneo anterior vive en memoria (se pierde al cerrar la app — persistirlo es el siguiente paso si el primer tester lo pide); un escaneo en modo walk y otro en MFT pueden mover las rutas ganadoras de hard links y generar pares "se fue/nuevo" falsos.
+
+### Por verificar del crecimiento
+
+- [ ] Dif entre un escaneo walk y uno MFT sobre el disco real: cuánto ruido de hard links genera.
+- [ ] Persistir el escaneo anterior (SQLite como `hashes.db`) para comparar entre sesiones, si el primer tester lo quiere.
+
 ## Pestaña Rendimiento v2 (2026-12-01)
 
 Lo que la v1 era solo "liberar espacio" ahora es un catálogo de ajustes reales de Windows, en una lista plana de lo básico a lo avanzado, cada fila con su semáforo (Seguro/Revisar/No tocar, los mismos chips de siempre).

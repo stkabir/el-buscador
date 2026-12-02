@@ -4,6 +4,7 @@ import { CleanupService, DiskService, ScanService } from "../bindings/el-buscado
 import { AdviceText, LevelChip, type Advice, type AdviceMap } from "./advice";
 import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing } from "./cleanup";
 import { Duplicates } from "./duplicates";
+import { Growth } from "./growth";
 import { DiskMap } from "./map";
 import { Performance } from "./performance";
 import { Search } from "./search";
@@ -17,7 +18,7 @@ type Summary = Awaited<ReturnType<typeof ScanService.Summary>>;
 type Folder = Awaited<ReturnType<typeof ScanService.Listing>>;
 type Entry = NonNullable<Summary["topFiles"]>[number];
 type Finding = NonNullable<Summary["dev"]["findings"]>[number];
-type Tab = "files" | "dirs" | "map" | "dev" | "dups" | "search" | "perf" | "explore";
+type Tab = "files" | "dirs" | "growth" | "map" | "dev" | "dups" | "search" | "perf" | "explore";
 
 const POLL_MS = 250;
 const GB = 1024 ** 3;
@@ -286,9 +287,26 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const findings = summary.dev.findings ?? [];
   const used = usage ? usage.total - usage.free : 0;
   const uncounted = used - summary.size;
+  const [growthReady, setGrowthReady] = useState(false);
+
+  // La pestaña de crecimiento solo existe cuando ya hay dos escaneos que
+  // comparar: se pregunta al servicio y aparece cuando responde.
+  useEffect(() => {
+    let current = true;
+    ScanService.Changes()
+      .then((report) => {
+        if (current) setGrowthReady(!!report.available);
+      })
+      .catch(console.error);
+    return () => {
+      current = false;
+    };
+  }, [summary]);
+
   const tabs: { id: Tab; label: string }[] = [
     { id: "files", label: t.tabFiles },
     { id: "dirs", label: t.tabFolders },
+    ...(growthReady ? [{ id: "growth" as const, label: t.tabGrowth }] : []),
     { id: "map", label: t.tabMap },
     ...(findings.length > 0 ? [{ id: "dev" as const, label: t.tabDev }] : []),
     { id: "dups", label: t.tabDuplicates },
@@ -347,6 +365,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
       <div class="relative min-h-0 flex-1 overflow-y-auto">
         {tab === "files" && <EntryList entries={summary.topFiles ?? []} advice={summary.advice} showPath />}
         {tab === "dirs" && <EntryList entries={summary.topDirs ?? []} advice={summary.advice} showPath />}
+        {tab === "growth" && <Growth />}
         {tab === "dev" && <DevTrash findings={findings} safeSize={summary.dev.safeSize} />}
         {tab === "explore" && <Explorer root={summary.root} target={exploreTarget} />}
         {tab === "map" && <DiskMap root={summary.root} removed={removed} onList={() => setTab("explore")} />}
