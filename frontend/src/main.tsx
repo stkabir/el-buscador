@@ -6,6 +6,7 @@ import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing } fr
 import { Duplicates } from "./duplicates";
 import { Growth } from "./growth";
 import { DiskMap } from "./map";
+import { Photos } from "./photos";
 import { Performance } from "./performance";
 import { Search } from "./search";
 import { UpdateBar, VersionNote } from "./update";
@@ -18,7 +19,7 @@ type Summary = Awaited<ReturnType<typeof ScanService.Summary>>;
 type Folder = Awaited<ReturnType<typeof ScanService.Listing>>;
 type Entry = NonNullable<Summary["topFiles"]>[number];
 type Finding = NonNullable<Summary["dev"]["findings"]>[number];
-type Tab = "files" | "dirs" | "growth" | "map" | "dev" | "dups" | "search" | "perf" | "explore";
+type Tab = "files" | "dirs" | "growth" | "map" | "dev" | "dups" | "photos" | "search" | "perf" | "explore";
 
 const POLL_MS = 250;
 const GB = 1024 ** 3;
@@ -244,6 +245,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const [removed, setRemoved] = useState(new Set<string>());
   const [cleaning, setCleaning] = useState<string[] | null>(null);
   const [dupDialog, setDupDialog] = useState(false);
+  const [photoDialog, setPhotoDialog] = useState(false);
   const [freeing, setFreeing] = useState<string | null>(null);
   const [exploreTarget, setExploreTarget] = useState("");
 
@@ -310,6 +312,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     { id: "map", label: t.tabMap },
     ...(findings.length > 0 ? [{ id: "dev" as const, label: t.tabDev }] : []),
     { id: "dups", label: t.tabDuplicates },
+    { id: "photos", label: t.tabPhotos },
     { id: "search", label: t.tabSearch },
     { id: "perf", label: t.tabPerf },
     { id: "explore", label: t.tabExplore },
@@ -317,7 +320,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
 
   return (
     <Selection.Provider value={selection}>
-    <main class="mx-auto flex h-full max-w-5xl flex-col gap-4 px-6 py-5" inert={cleaning !== null || dupDialog || freeing !== null}>
+    <main class="mx-auto flex h-full max-w-5xl flex-col gap-4 px-6 py-5" inert={cleaning !== null || dupDialog || photoDialog || freeing !== null}>
       <header class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold">{t.found(format.size(summary.size), format.number(summary.files))}</h1>
@@ -374,6 +377,9 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         {/* Sigue montada al cambiar de pestaña: una búsqueda larga y sus elecciones no se pierden. */}
         <div hidden={tab !== "dups"} class="h-full">
           <Duplicates onDialog={setDupDialog} onCleaned={onCleaned} onRescan={onRescan} />
+        </div>
+        <div hidden={tab !== "photos"} class="h-full">
+          <Photos onDialog={setPhotoDialog} onCleaned={onCleaned} onRescan={onRescan} />
         </div>
       </div>
 

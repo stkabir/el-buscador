@@ -264,11 +264,12 @@ func (r *Result) WalkDirs(visit func(Entry) bool) {
 
 // FileSpec es un archivo del índice, para quien vaya a leer su contenido después.
 type FileSpec struct {
-	// Path es la ruta completa, Size el tamaño del contenido y Allocated lo que
-	// ocupa en disco.
+	// Path es la ruta completa, Size el tamaño del contenido, Allocated lo que
+	// ocupa en disco y Modified la última modificación en segundos Unix.
 	Path string
 	Size int64
 	Allocated int64
+	Modified int64
 	// CloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
 	// descargaría, así que quien lea contenido debe saltarlo.
 	CloudOnly bool
@@ -284,6 +285,7 @@ func (r *Result) WalkFiles(visit func(FileSpec) bool) {
 				Path:      n.join(file.name),
 				Size:      file.size + file.cloud,
 				Allocated: file.size,
+				Modified:  file.modified,
 				CloudOnly: file.cloudOnly,
 			}) {
 				return false
@@ -502,6 +504,8 @@ type fileEntry struct {
 	// cloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
 	// descargaría, así que quien lea contenido debe saltarlo.
 	cloudOnly bool
+	// modified es la última modificación en segundos Unix, como llave de caché.
+	modified int64
 }
 
 type node struct {
@@ -748,7 +752,7 @@ func (w *walker) read(n *node) {
 				return
 			}
 			size, cloud := measure(e.attrs, e.endOfFile, e.allocated)
-			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud, cloudOnly: e.attrs&cloudOnlyAttrs != 0})
+			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud, cloudOnly: e.attrs&cloudOnlyAttrs != 0, modified: e.lastWrite})
 			n.ownFiles++
 			n.ownSize += size
 			n.ownCloud += cloud

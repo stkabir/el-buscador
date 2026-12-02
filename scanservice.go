@@ -14,6 +14,7 @@ import (
 	"el-buscador/internal/disk"
 	"el-buscador/internal/mft"
 	"el-buscador/internal/perf"
+	"el-buscador/internal/photos"
 	"el-buscador/internal/rules"
 	"el-buscador/internal/scanner"
 	"el-buscador/internal/search"
@@ -401,6 +402,27 @@ func (s *ScanService) fileSpecs() ([]search.Spec, int, error) {
 		return true
 	})
 	return specs, generation, nil
+}
+
+// photoCandidates lista todos los archivos del último escaneo con lo que las
+// fotos necesitan. El filtrado fino vive en photos.Find, que cuenta los que
+// salta y por qué.
+func (s *ScanService) photoCandidates() ([]photos.File, int, error) {
+	s.mu.Lock()
+	result := s.result
+	generation := s.generation
+	s.mu.Unlock()
+	if result == nil {
+		return nil, generation, errNoScan
+	}
+	files := make([]photos.File, 0, 1024)
+	result.WalkFiles(func(spec scanner.FileSpec) bool {
+		files = append(files, photos.File{
+			Path: spec.Path, Size: spec.Allocated, Modified: spec.Modified, CloudOnly: spec.CloudOnly,
+		})
+		return true
+	})
+	return files, generation, nil
 }
 
 // explainAt dice el consejo vigente de una ruta, sin volver a consultar git.

@@ -101,7 +101,10 @@ func Build(records []mft.Record, root string, tracker *Tracker, options Options)
 		}
 		size, cloud := measure(rec.Attrs, rec.Size, rec.Allocated)
 		cloudOnly := rec.Attrs&cloudOnlyAttrs != 0
-		parent.files = append(parent.files, fileEntry{name: rec.Name, size: size, cloud: cloud, cloudOnly: cloudOnly})
+		parent.files = append(parent.files, fileEntry{
+			name: rec.Name, size: size, cloud: cloud, cloudOnly: cloudOnly,
+			modified: fileTimeToUnix(rec.Modified),
+		})
 		parent.ownFiles++
 		parent.ownSize += size
 		parent.ownCloud += cloud

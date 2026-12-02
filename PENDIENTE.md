@@ -64,6 +64,21 @@ Revisión real de Liberar espacio, solo lectura: `EL_BUSCADOR_REAL_FREEUP='C:\ru
 
 Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Funciones agregadas para el primer tester". Después: fase 5.
 
+## Fotos similares (nueva, 2026-12-02)
+
+- **`internal/photos/`**: huella perceptual dHash de 64 bits (imagen reducida a 9×8 en gris, comparación con el vecino derecho) sobre JPG, PNG, GIF, BMP, TIFF y WebP con la librería estándar y `x/image`. Agrupa por distancia de Hamming ≤ 10 con union-find (pares en paralelo, 8 workers). Decodificación con `image.DecodeConfig` primero para rechazar monstruos (>25 MP) sin gastar memoria, 4 decodificadores en paralelo. `VerifySimilar` re-decodifica ambas fotos justo antes de mover cada una a la papelera: si ya no se parecen, no se toca nada.
+- **Caché de huellas**: `phashes.db` junto a `hashes.db` (SQLite, ruta+tamaño+fecha), con las pendientes visibles antes del flush (bug de la primera versión: `get` solo miraba la tabla).
+- **`photosservice.go`**: espejo de Duplicados — Start/Status/Cancel/Report/Clean/Reveal, planPhotos valida que la conservada y las borradas sean del mismo grupo con una sola garantía, y `photoReclaimable` deja siempre una copia (si todas se pueden borrar, se queda la más grande). `photoCandidates` en `ScanService` lista todo el índice; el filtrado fino vive en `photos.Find`, que cuenta los saltados y por qué (nube, formatos sin soporte, tamaño).
+- **`FileSpec.Modified`** (y `fileEntry.modified`) llega desde el escáner: es la llave de la caché. Los archivos HEIC/HEIF/AVIF, MOV/MP4 y RAW de cámara se cuentan como "sin soporte" y no se abren.
+- **UI**: `frontend/src/photos.tsx` espejo de `duplicates.tsx` (intro, progreso por fases, grupos con radios de conservar, mismo diálogo de limpieza con papelera llena y confirmación de revisión). Pestaña "Fotos similares" junto a Duplicados, montada permanente.
+- **E2E**: `scripts/e2e-photos.mjs` genera PNGs con degradado+ruido (mismos degradado y semilla = huella idéntica; la "distinta" lleva degradado vertical), busca, marca y **cancela** siempre. El idioma queda guardado entre corridas: los pasos de arranque usan `waitFor2`/`clickEither` bilingües.
+
+### Límites conocidos de fotos
+
+- [ ] HEIC/HEIF (iPhone), videos y RAW no se comparan: se cuentan y se avisan. Decidir si vale un decodificador HEIC (cgo o sidecar).
+- [ ] La comparación O(n²) aguanta cientos de miles de fotos; si crece, BK-tree por huellas.
+- [ ] Probar a mano con la Fototeca real (JPG) y revisar la calidad de los grupos: fotos de ráfaga sí, fotos de la misma escena quince años aparte no deberían agruparse.
+
 ## Qué creció desde el último escaneo (nueva, 2026-12-01)
 
 - **`ScanService.Changes()`** compara el escaneo vigente con el anterior, archivo por archivo por ruta (sin mayúsculas). Aparecen los cambios de 1 MB en adelante: **Nuevo** (antes no estaba), **Creció**/**Bajó** (su espacio en disco cambió) y **Se fue** (ya no está), ordenados del cambio más grande al más pequeño, con tope de 200 filas y contador de las que quedaron fuera. El total neto va en el encabezado con la hora del escaneo anterior (`ScanService.previous`, capturado al arrancar un escaneo nuevo, con `completed` guardado al terminar).
