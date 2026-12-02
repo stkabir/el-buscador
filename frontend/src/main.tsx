@@ -5,6 +5,7 @@ import { AdviceText, LevelChip, type Advice, type AdviceMap } from "./advice";
 import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing } from "./cleanup";
 import { Duplicates } from "./duplicates";
 import { DiskMap } from "./map";
+import { Performance } from "./performance";
 import { Search } from "./search";
 import { UpdateBar, VersionNote } from "./update";
 import { dictionary, I18n, initialLang, makeFormat, saveLang, useI18n, type Lang } from "./i18n";
@@ -16,7 +17,7 @@ type Summary = Awaited<ReturnType<typeof ScanService.Summary>>;
 type Folder = Awaited<ReturnType<typeof ScanService.Listing>>;
 type Entry = NonNullable<Summary["topFiles"]>[number];
 type Finding = NonNullable<Summary["dev"]["findings"]>[number];
-type Tab = "files" | "dirs" | "map" | "dev" | "dups" | "search" | "explore";
+type Tab = "files" | "dirs" | "map" | "dev" | "dups" | "search" | "perf" | "explore";
 
 const POLL_MS = 250;
 const GB = 1024 ** 3;
@@ -251,6 +252,11 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     setTab("explore");
   }
 
+  // Un consejo de rendimiento manda a su pestaña.
+  function openTab(tab: "dev" | "dups") {
+    setTab(tab);
+  }
+
   const selection = useMemo(
     () => ({
       selected,
@@ -345,6 +351,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         {tab === "explore" && <Explorer root={summary.root} target={exploreTarget} />}
         {tab === "map" && <DiskMap root={summary.root} removed={removed} onList={() => setTab("explore")} />}
         {tab === "search" && <Search onExplore={openInExplorer} />}
+        {tab === "perf" && <Performance onOpen={openTab} onExplore={openInExplorer} />}
         {/* Sigue montada al cambiar de pestaña: una búsqueda larga y sus elecciones no se pierden. */}
         <div hidden={tab !== "dups"} class="h-full">
           <Duplicates onDialog={setDupDialog} onCleaned={onCleaned} onRescan={onRescan} />

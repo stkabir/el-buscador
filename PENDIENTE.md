@@ -1,12 +1,12 @@
 # El Buscador: estado y pendientes
 
-Última actualización: 2026-11-03. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
+Última actualización: 2026-12-01. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
 
 ## Estado actual
 
-**Fases 0 a 4 terminadas, más treemap, otros discos, duplicados por carpetas y Liberar espacio.** Hasta fase 3 está commiteado y publicado (`31d2756`). Lo demás está sin commitear.
+**Todo el código está commiteado desde diciembre de 2026: fases 0-5, más búsqueda por nombre y contenido, lectura del índice NTFS (MFT) y pestaña Rendimiento.**
 
-La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los muestra en un mapa, navega carpetas, marca Seguro/Revisar/No tocar, detecta basura dev, encuentra archivos duplicados y funciona en español e inglés. Limpia lo que el usuario confirma: manda a la papelera, ejecuta el comando oficial o pide liberar espacio en carpetas sincronizadas.
+La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los muestra en un mapa, navega carpetas, marca Seguro/Revisar/No tocar, detecta basura dev, encuentra archivos duplicados, busca por nombre al instante y por contenido de archivos, y funciona en español e inglés. Limpia lo que el usuario confirma: manda a la papelera, ejecuta el comando oficial o pide liberar espacio en carpetas sincronizadas.
 
 | Área | Archivos |
 |---|---|
@@ -15,9 +15,10 @@ La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los mues
 | Basura dev y consultas a git | `internal/devtrash/` |
 | Limpieza (lo único que modifica disco) | `internal/actions/` |
 | Duplicados (solo lee) | `internal/duplicates/` |
-| Servicios para la UI | `scanservice.go`, `diskservice.go`, `cleanupservice.go`, `duplicateservice.go` |
-| Interfaz | `frontend/src/main.tsx`, `frontend/src/cleanup.tsx`, `frontend/src/duplicates.tsx`, `frontend/src/map.tsx`, `frontend/src/i18n.ts` |
-| Prueba de interfaz | `scripts/e2e.mjs`, `scripts/e2e-cleanup.mjs`, `scripts/e2e-duplicates.mjs`, `scripts/e2e-drives.mjs`, `scripts/e2e-update.mjs`, `e2e.go` (solo con `-tags e2e`) |
+| Búsqueda por nombre y contenido (solo lee) | `internal/search/` |
+| Servicios para la UI | `scanservice.go`, `diskservice.go`, `cleanupservice.go`, `duplicateservice.go`, `searchservice.go` |
+| Interfaz | `frontend/src/main.tsx`, `frontend/src/cleanup.tsx`, `frontend/src/duplicates.tsx`, `frontend/src/search.tsx`, `frontend/src/advice.tsx`, `frontend/src/map.tsx`, `frontend/src/i18n.ts` |
+| Prueba de interfaz | `scripts/e2e.mjs`, `scripts/e2e-cleanup.mjs`, `scripts/e2e-duplicates.mjs`, `scripts/e2e-search.mjs`, `scripts/e2e-drives.mjs`, `scripts/e2e-update.mjs`, `e2e.go` (solo con `-tags e2e`) |
 | Actualizaciones y publicación | `updateservice.go`, `frontend/src/update.tsx`, `scripts/release/`, `.github/workflows/release.yml` |
 | Logos | `design/logo/` |
 
@@ -44,6 +45,7 @@ go build -tags e2e -o bin/e2e.exe .
 node scripts/e2e.mjs bin bin/e2e.exe     # solo lee; guarda capturas en bin/
 node scripts/e2e-cleanup.mjs bin bin/e2e.exe     # limpia un fixture temporal y lo restaura
 node scripts/e2e-duplicates.mjs bin bin/e2e.exe  # igual, con duplicados
+node scripts/e2e-search.mjs bin bin/e2e.exe      # igual, con búsqueda por nombre y contenido
 MSYS2_ARG_CONV_EXCL='*' node scripts/e2e-drives.mjs bin bin/e2e.exe  # selector de disco, con subst temporal
 node scripts/e2e-update.mjs bin                  # actualiza de 0.0.1 a 0.0.2 con servidor local
 ```
@@ -61,6 +63,79 @@ Revisión real de Liberar espacio, solo lectura: `EL_BUSCADOR_REAL_FREEUP='C:\ru
 ## Siguiente paso: probar Liberar espacio de verdad
 
 Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Funciones agregadas para el primer tester". Después: fase 5.
+
+## Pestaña Rendimiento v2 (2026-12-01)
+
+Lo que la v1 era solo "liberar espacio" ahora es un catálogo de ajustes reales de Windows, en una lista plana de lo básico a lo avanzado, cada fila con su semáforo (Seguro/Revisar/No tocar, los mismos chips de siempre).
+
+- **`internal/perf/`**: ajustes con estado, aplicación y reversión. Piezas con reemplazos para pruebas (`Store` de registro, `SPI` de efectos, `Runner` de powercfg, todo inyectable; los fakes viven en `fake.go` y jamás tocan la máquina). Transparencia (`EnableTransparency`), animaciones (`SystemParametersInfo` SPI_SETUIEFFECTS), retardo de menús (`MenuShowDelay`), Game DVR (dos valores), plan de energía (`powercfg /setactive`, guarda el GUID previo), hibernación (`powercfg /h`, solo elevada), y apps de inicio con el mecanismo oficial (`StartupApproved\Run` y `\StartupFolder`, bytes de 12 con 02/03 al frente). Los del sistema se muestran pero no se tocan.
+- **Diario de deshacer**: `undo.go` guarda en `%LOCALAPPDATA%\el-buscador\perf-undo.json` cómo estaba cada ajuste antes de tocarlo, para revertir exacto incluso tras reiniciar la app. "Restaurar valor de Windows" existe para cambios hechos fuera de la app.
+- **`performanceservice.go`**: reporte v2 (`Suggestions` + `Startups`) con `Apply`, `Revert`, `Restore`, `SetStartup`. La fila de apps de inicio aparece siempre que haya entradas, contando las habilitadas (en esta máquina van 7 de baja: "Ya no arranca nada con Windows" y la lista para re-habilitar). `joinRoot` quedó simple: solo mirar si la raíz termina en barra — la versión anterior rompía los fixtures.
+- **`frontend/src/performance.tsx`**: lista plana con chips de semáforo, estado "Aplicado", interruptores de apps de inicio y diálogo de confirmación para cada cambio (el valor anterior queda guardado). El union `Pending` se estrecha con `switch`: el `else if` en cascada confundía a TypeScript.
+- **Reglas nuevas respetadas**: nada se cambia sin confirmación; solo rutas y comandos de lista fija; sin UAC nuevo — lo elevado se muestra con su comando oficial y se aplica solo si la app ya va elevada.
+- **E2E**: `scripts/e2e-performance.mjs` verifica lista, semáforos, mitos al final, guías con comandos, y **cancela** siempre — jamás aplica un ajuste en la máquina que corre las pruebas.
+- **Lecciones**: en la máquina de Kabir la transparencia ya estaba desactivada de fábrica, así que la fila muestra "Aplicado" con "Restaurar" — el estado se lee del sistema, no se asume.
+
+### Por verificar del rendimiento
+
+- [ ] Probar a mano los interruptores reales (transparencia, animaciones, menús, Game DVR, plan de energía, apps de inicio): aplicar, ver el efecto, deshacer. El E2E jamás los toca.
+- [ ] Hibernación elevada: la app corriendo como administrador con el `hiberfil.sys` del disco real.
+- [ ] "Liberar espacio de carpetas en la nube" sigue pendiente: requiere calcular la carpeta sincronizada con más descargado.
+- [ ] Los tamaños dentro del texto van con punto decimal ("2.0 GB") aunque la región sea México: los arman Go y el resto de la app formatea en la UI.
+
+## Lectura del índice NTFS (MFT) — probada en disco real (2026-12-01)
+
+El objetivo: escanear NTFS leyendo la MFT directo, como WizTree. En este equipo: 2.13 M registros y 968 GB en disco en ~2 s, contra 8-24 s del recorrido elevado. El árbol queda con 508.9 GB, 1.10 M archivos y 265k carpetas.
+
+Lo que ya está hecho y probado:
+
+- **`internal/mft/`**: abre el volumen `\\.\C:` con `GENERIC_READ` (solo lectura), pide `FSCTL_GET_NTFS_VOLUME_DATA`, lee el **registro 0 de la MFT** (el de `$MFT` misma) y decodifica sus extensiones de clusters (`dataRuns` en `parse.go`); con eso lee la tabla completa por tramos de 16 MB. Parse de registros con corrección de sectores (`applyFixups`), atributos `$STANDARD_INFORMATION`, `$FILE_NAME`, `$DATA`, `$INDEX_ROOT`/`$INDEX_ALLOCATION`, `$REPARSE_POINT`, y fusión de registros de extensión: los clusters fragmentados, la etiqueta de reparse e incluso el nombre, cuando el registro base desbordó.
+- **`scanner.Build`** (`internal/scanner/build.go`): arma el árbol desde los registros con la misma forma que el recorrido (rutas, sumas, candidatos para duplicados, top de archivos/carpetas), herencia de `noCandidates` incluida. `Summary.Method` dice `"mft"` o `"walk"`.
+- **Servicio**: `scanResult` intenta el MFT cuando hay admin y NTFS; si falla a mitad de camino, reinicia el avance y recorre el disco como siempre. Sin admin, no lo intenta.
+
+Lo que las corridas reales enseñaron (cada uno fue un bug real):
+
+- **Windows no deja abrir `\\.\C:\$MFT` por su nombre, ni elevado** ("Access is denied"): la vía es el handle del volumen + las extensiones del registro 0.
+- **Las carpetas NTFS no traen `FILE_ATTRIBUTE_DIRECTORY` en `$STANDARD_INFORMATION`** (0 con el bit, 490k solo por índice): lo delata `$INDEX_ROOT`/`$INDEX_ALLOCATION`, y el parser les pone el bit para que `classify` las trate como carpetas.
+- **Las referencias de padre traen el número de secuencia en los bits altos del FRN**: para armar el árbol, enmascarar con `0x0000FFFFFFFFFFFF`, porque la secuencia citada puede no ser la vigente.
+- **El índice de registro debe salir de la posición lógica (VCN), no del orden de lectura**, y los tramos deben ser contiguos (se valida): con huecos o índices corridos, los hijos no encuentran a sus padres y el árbol pierde subárboles completos.
+- **Las carpetas de iCloud desbordan su registro**: su `$REPARSE_POINT` vive en un registro de extensión. Sin fusionar la etiqueta, `iCloudPhotos\Photos` parecía un enlace y el árbol perdía 131.6 GB de fotos. Con la fusión, la cadena resuelve completa.
+- Metafiles: los registros menores a 16 se saltan, excepto que sus hijos citan al 5 (la raíz).
+
+### La diferencia que queda contra el recorrido: vistas de nube, no archivos perdidos
+
+- Comparado con el recorrido elevado (531.2 GB, 1.61 M archivos, 12.4 s), el árbol del MFT tiene 22 GB menos y ~500k rutas menos. El cruce por FRN lo explica: **las vistas de iCloud (`iCloudPhotos\Photos` y demás reparse de wcifs) materializan en su índice contenido que físicamente vive en el almacén** (`Fototeca_Final\Documents\videos\…`). El recorrido ve el mismo archivo en las dos rutas; el árbol del MFT lo cuenta una vez, en la ruta física. La app ya sospechaba de esto: "iCloudPhotos y Fototeca_Final suman ~229 GB y podrían repetirse" (fuera del proyecto).
+- Las carpetas huérfanas que quedan (~31k) son hijos de `$Extend` y staging de WinSxS (`InFlight\Temp`, con padres que son archivos). El recorrido tampoco los ve. Sus cadenas resuelven hasta la raíz.
+- **Pendiente de decidir**: si la vista de iCloud debería mostrarse de alguna forma en el mapa (hoy el contenido aparece en la ruta física, que es donde de verdad ocupa disco), y si la limpieza guiada debe poder tocarlo desde ahí.
+
+### Por verificar del MFT
+
+- [ ] Correr la app elevada de verdad (un escaneo por MFT en la interfaz) y revisar progreso, mapa, búsqueda y limpieza sobre ese árbol. **Kabir lo está probando.**
+- [ ] `FSCTL_GET_NTFS_FILE_RECORD` (diagnóstico): el parseo del búfer de salida da longitudes imposibles (1.86 MB); revisar el layout antes de fiarse de `DumpRecord`.
+- [ ] El E2E con fixture escanea una carpeta, no un volumen: siempre va por recorrido. No hay prueba E2E del MFT en la app; la verificación es el test real.
+- [ ] Los hard links del árbol (116k) quedan por debajo de los contados en los registros (259k): revisar cuántos nombres viven en extensiones aún sin fusionar.
+
+## Búsqueda por nombre y por contenido (nueva, 2026-12-01)
+
+- **Por nombre** (instantánea, `SearchService.Name`): el escáner ya no corta los nombres de archivo a 20 por carpeta; guarda todos (~30-60 MB más de RAM con 1.47 M archivos, medido en este equipo). Busca archivos y carpetas, sin distinguir mayúsculas ASCII; acentos y otros signos cuentan exactos. Filtros: tamaño mínimo y extensión (con extensión solo salen archivos). Tope de 200 resultados ordenados por tamaño; el total se cuenta completo y avisa "hay más".
+- **Por contenido** (`internal/search/`, `SearchService.StartContent`): busca un texto dentro de los archivos del índice, del más pesado al más ligero, con 4 lectores en paralelo, cancelable y con progreso por sondeo. Solo archivos ≤ 64 MB; por defecto solo extensiones de texto y código (`search.TextExtensions`), con opción "cualquier tipo" que salta binarios por bytes nulos en los primeros 8 KB. Codificaciones: UTF-8 y UTF-16 LE/BE por BOM; un UTF-16 sin BOM se cae en el sondeo de binarios (límite conocido). Nunca abre un archivo solo en la nube (viene marcado desde el escáner). Tope de 200 archivos con coincidencias y 10 fragmentos por archivo, con el conteo completo por archivo.
+- **UI** (pestaña "Buscar", `frontend/src/search.tsx`): dos modos. Por nombre: caja con retardo de 250 ms, chips de filtros en "Filtros", botón "Ver en Explorar" que abre la carpeta de la fila en la pestaña Explorar (`Explorer` acepta `target`). Por contenido: caja, casilla "cualquier tipo", progreso y Cancelar, resultados con fragmento de línea. Los componentes de semáforo (chips Seguro/Revisar/No tocar) ahora viven en `frontend/src/advice.tsx`, compartidos con `main.tsx`.
+- El E2E `scripts/e2e-search.mjs` cubre ambos modos, el salto a Explorar, el filtro, el binario saltado e inglés; pasó completo contra la app real de este equipo.
+
+Lo que no es obvio en el código:
+
+- **`asciiFold` devuelve si el texto quedó fuera del ASCII, y el significado se invirtió una vez ya.** `newMatcher` y `Result.SearchName` reciben `nonASCII`; con consulta ASCII usan el pliegue rápido que conserva los byte offsets (por eso el fragmento sale del texto original, con sus mayúsculas), y con acentos usan `strings.ToLower` completo, donde los offsets viven en la línea minúscula. Un test con dos coincidencias en la misma línea delata si el índice deja de avanzar (`i = i + idx + len`): sin el `i +`, se cuelga.
+- **El fragmento de una coincidencia que cruza la frontera del bloque de 1 MB no se pierde** porque las líneas se arman en un búfer que crece hasta el archivo; MaxFileSize lo acota. Un UTF-16 decodificado pierde una pareja de surrogates si se corta justo en la frontera del bloque.
+- **`searchService` invalida por generación como Duplicados**: un escaneo nuevo pone la búsqueda en idle y el reporte viejo se descarta al terminar.
+- Los bindings de Wails tipan los slices como `| null`: la UI los trata con `?? []` y Go inicializa `report.Matches`.
+
+### Por verificar de la búsqueda
+
+- [ ] Búsqueda de contenido sobre un disco real (con la app de verdad): tiempos, y qué tal se ve el progreso con cientos de miles de archivos.
+- [ ] Búsqueda por nombre sobre el disco completo en la app real: qué tan fluida queda al escribir (recorre ~1.47 M entradas por pulsación, con retardo de 250 ms).
+- [ ] RAM del escaneo con el índice completo de nombres contra el escaneo real (`EL_BUSCADOR_REAL_SCAN`), comparado con las ~490 GB / 1.47 M archivos de este equipo.
+- [ ] Revisar a ojo la pestaña Buscar en inglés y con la ventana chica.
+- [ ] Un archivo solo en la nube de verdad (iCloud/OneDrive): confirmar que la búsqueda de contenido lo salta y lo cuenta, sin descargarlo.
 
 ## Funciones agregadas para el primer tester
 

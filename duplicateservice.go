@@ -299,6 +299,13 @@ func (s *DuplicateService) Cancel() {
 	}
 }
 
+// hasSearched dice si ya terminó al menos una búsqueda de duplicados.
+func (s *DuplicateService) hasSearched() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.state == dupDone
+}
+
 // Report devuelve el resultado de la última búsqueda.
 func (s *DuplicateService) Report() DuplicateReport {
 	s.mu.Lock()
