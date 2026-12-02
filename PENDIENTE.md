@@ -79,6 +79,14 @@ Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Fu
 - [ ] La comparación O(n²) aguanta cientos de miles de fotos; si crece, BK-tree por huellas.
 - [ ] Probar a mano con la Fototeca real (JPG) y revisar la calidad de los grupos: fotos de ráfaga sí, fotos de la misma escena quince años aparte no deberían agruparse.
 
+### Revisión de código (2026-12-02)
+
+- **Arreglado: la unión de fotos parecidas reventaba la memoria** con una ráfaga grande. Antes acumulaba todos los pares (n²/2 × 16 bytes) y los unía al final; ahora une de inmediato bajo candado.
+- **Arreglado: la foto que se conserva se decodificaba una vez por cada borrada** en la limpieza; ahora su huella queda en memo por limpieza (`photos.Distance` exportado).
+- **Arreglado: `forgetCleaned` dejaba el tamaño viejo** del grupo tras quitar lo borrado; se recalcula con lo que queda.
+- **Arreglado: el reporte soltaba `Truncated`** y los saltados por tamaño no se contaban en la nota de la UI (ahora dice "por tamaño o que no se pudieron leer").
+- Revisado sin hallazgos: dif de crecimiento (mapa pesado se recalcula una vez por generación), diario de deshacer (tolera JSON roto), reversión de ajustes por Kind, carreras de `photos.Find` (huellas bajo candado, leídas después de `wg.Wait`).
+
 ## Qué creció desde el último escaneo (nueva, 2026-12-01)
 
 - **`ScanService.Changes()`** compara el escaneo vigente con el anterior, archivo por archivo por ruta (sin mayúsculas). Aparecen los cambios de 1 MB en adelante: **Nuevo** (antes no estaba), **Creció**/**Bajó** (su espacio en disco cambió) y **Se fue** (ya no está), ordenados del cambio más grande al más pequeño, con tope de 200 filas y contador de las que quedaron fuera. El total neto va en el encabezado con la hora del escaneo anterior (`ScanService.previous`, capturado al arrancar un escaneo nuevo, con `completed` guardado al terminar).

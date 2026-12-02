@@ -282,8 +282,7 @@ func groupSimilar(ctx context.Context, photos []Photo, tracker *Tracker) []Group
 	}
 
 	jobs := make(chan int)
-	var pairsMu sync.Mutex
-	var pairs [][2]int
+	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for range compareWorkers {
 		wg.Add(1)
@@ -295,9 +294,12 @@ func groupSimilar(ctx context.Context, photos []Photo, tracker *Tracker) []Group
 				}
 				for j := i + 1; j < total; j++ {
 					if distance(photos[i].Hash, photos[j].Hash) <= photoThreshold {
-						pairsMu.Lock()
-						pairs = append(pairs, [2]int{i, j})
-						pairsMu.Unlock()
+						// La unión se hace de inmediato y bajo candado: acumular
+						// los pares en memoria reventaría con una ráfaga grande
+						// de fotos casi iguales (n²/2 pares).
+						mu.Lock()
+						union(i, j)
+						mu.Unlock()
 					}
 				}
 				tracker.done.Add(1)
@@ -319,9 +321,6 @@ func groupSimilar(ctx context.Context, photos []Photo, tracker *Tracker) []Group
 		return nil
 	}
 
-	for _, pair := range pairs {
-		union(pair[0], pair[1])
-	}
 	byRoot := make(map[int][]Photo)
 	for i, photo := range photos {
 		root := find(i)
@@ -355,3 +354,12 @@ func distance(a, b uint64) int {
 	}
 	return count
 }
+
+// Distance es la distancia de Hamming entre dos huellas: cuántos bits difieren.
+// Exportada para quien ya tiene las huellas en mano y no quiere redecodificar.
+func Distance(a, b uint64) int {
+	return distance(a, b)
+}
+
+// PhotoThreshold es cuántos bits pueden diferir para considerar dos fotos parecidas.
+const PhotoThreshold = photoThreshold

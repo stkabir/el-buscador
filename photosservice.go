@@ -49,6 +49,7 @@ type PhotosReport struct {
 	SkippedSize   int64        `json:"skippedSize"`
 	Unreadable    int64        `json:"unreadable"`
 	TooBig        int64        `json:"tooBig"`
+	Truncated     bool         `json:"truncated"`
 	Canceled      bool         `json:"canceled"`
 }
 
@@ -78,6 +79,9 @@ type PhotosService struct {
 	report     PhotosReport
 	generation int
 }
+
+// errNoLongerSimilar marca que al verificar ya no se parecen: no se toca nada.
+var errNoLongerSimilar = errors.New("las fotos ya no se parecen")
 
 // Start busca en segundo plano, en todo lo escaneado. Si ya hay una búsqueda en
 // curso, no hace nada.
@@ -132,7 +136,7 @@ func photoCachePath() string {
 // pero no se ofrece para borrar.
 func buildPhotosReport(ctx context.Context, found photos.Result, catalog *rules.Catalog) PhotosReport {
 	report := PhotosReport{
-		Groups: []PhotoGroup{}, Canceled: found.Canceled,
+		Groups: []PhotoGroup{}, Canceled: found.Canceled, Truncated: found.Truncated,
 		Hashed: found.Hashed, SkippedCloud: found.SkippedCloud, SkippedFormat: found.SkippedFormat,
 		SkippedSize: found.SkippedSize, Unreadable: found.Unreadable, TooBig: found.TooBig,
 	}
@@ -258,6 +262,8 @@ func (s *PhotosService) Clean(choices []PhotosChoice) error {
 	}
 
 	catalog := s.scan.currentCatalog()
+	decoder := photos.DiskDecoder{}
+	keepHashes := map[string]photos.Photo{}
 	cleaner := actions.Cleaner{
 		Guard: actions.Guard{
 			Env: rules.EnvFromOS(),
@@ -281,9 +287,24 @@ func (s *PhotosService) Clean(choices []PhotosChoice) error {
 				return "", task.err
 			}
 			// Antes de mover cada foto se comprueba que siga parecida a la que se
-			// conserva: si algo cambió, no se toca nada.
-			if err := photos.VerifySimilar(task.keep, path); err != nil {
+			// conserva. La que se conserva se decodifica una sola vez por limpieza
+			// y la huella queda en memo: re-decodificarla por cada borrada era
+			// trabajo doble.
+			kept, ok := keepHashes[task.keep]
+			if !ok {
+				var err error
+				kept, err = decoder.Hash(task.keep)
+				if err != nil {
+					return "", err
+				}
+				keepHashes[task.keep] = kept
+			}
+			deleted, err := decoder.Hash(path)
+			if err != nil {
 				return "", err
+			}
+			if photos.Distance(kept.Hash, deleted.Hash) > photos.PhotoThreshold {
+				return "", errNoLongerSimilar
 			}
 			return actions.MoveToTrash(path, canceled)
 		},
@@ -358,7 +379,13 @@ func (s *PhotosService) forgetCleaned(outcomes []actions.Outcome) {
 		kept := PhotoGroup{Photos: slices.DeleteFunc(slices.Clone(group.Photos), func(copy PhotoCopy) bool {
 			return gone[strings.ToLower(copy.Path)]
 		})}
-		kept.Size = group.Size
+		// El tamaño del grupo se recalcula con lo que queda: el viejo contaba a
+		// las que ya se fueron.
+		var size int64
+		for _, copy := range kept.Photos {
+			size += copy.Size
+		}
+		kept.Size = size
 		kept.Reclaimable = photoReclaimable(kept)
 		if len(kept.Photos) > 1 && kept.Reclaimable > 0 {
 			groups = append(groups, kept)

@@ -205,7 +205,7 @@ const es = {
   photosSkippedCloud: (count: string) => `No revisamos ${count} fotos que están solo en la nube: abrir las descargaría.`,
   photosSkippedFormat: (count: string) => `Saltamos ${count} fotos o videos en formatos que aún no revisamos (HEIC, MOV y parecidos).`,
   photosSkippedNote: (cloud: string, formats: string, unreadable: string) =>
-    `Quedaron fuera: ${cloud} solo en la nube; ${formats} en formatos que aún no revisamos; ${unreadable} que no se pudieron leer.`,  dupLockedGit: "Git lo rastrea: no se ofrece para borrar",
+    `Quedaron fuera: ${cloud} solo en la nube; ${formats} en formatos que aún no revisamos; ${unreadable} por tamaño o que no se pudieron leer.`,  dupLockedGit: "Git lo rastrea: no se ofrece para borrar",
   dupLockedKeep: "Marcado como No tocar: no se ofrece para borrar",
   dupLockedManual: "Se quita desde su app: no se ofrece para borrar",
   dupSynced: "Se sincroniza con la nube",
@@ -451,7 +451,7 @@ const en: typeof es = {
   photosSkippedCloud: (count) => `We didn't review ${count} photos that are cloud-only: opening them would download them.`,
   photosSkippedFormat: (count) => `We skipped ${count} photos or videos in formats we don't review yet (HEIC, MOV and friends).`,
   photosSkippedNote: (cloud, formats, unreadable) =>
-    `Left out: ${cloud} cloud-only; ${formats} in formats we don't review yet; ${unreadable} that couldn't be read.`,
+    `Left out: ${cloud} cloud-only; ${formats} in formats we don't review yet; ${unreadable} by size or that couldn't be read.`,
   dupLockedGit: "Tracked by git: not offered for deletion",
   dupLockedKeep: "Marked Don't touch: not offered for deletion",
   dupLockedManual: "Removed from its own app: not offered for deletion",

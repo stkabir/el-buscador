@@ -121,7 +121,7 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 								{t.photosSkippedNote(
 									format.number(report.skippedCloud),
 									format.number(report.skippedFormat),
-									format.number(report.unreadable + report.tooBig),
+									format.number(report.unreadable + report.tooBig + report.skippedSize),
 								)}
 							</p>
 						)}
