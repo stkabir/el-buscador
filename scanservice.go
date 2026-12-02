@@ -8,8 +8,11 @@ import (
 
 	"el-buscador/internal/devtrash"
 	"el-buscador/internal/disk"
+	"el-buscador/internal/mft"
+	"el-buscador/internal/perf"
 	"el-buscador/internal/rules"
 	"el-buscador/internal/scanner"
+	"el-buscador/internal/search"
 )
 
 const (
@@ -110,7 +113,13 @@ func (s *ScanService) Start(drive string) error {
 		if scanRootOverride != "" {
 			root = scanRootOverride
 		}
-		result, err := scanner.ScanWith(ctx, root, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
+		// Si la lectura del índice NTFS no se pudo completar y hubo que empezar
+		// de nuevo, la interfaz consulta otro tracker: se cambia por debajo.
+		result, err := scanResult(ctx, usage.Drive, root, tracker, func(next *scanner.Tracker) {
+			s.mu.Lock()
+			s.tracker = next
+			s.mu.Unlock()
+		})
 
 		var report devtrash.Report
 		if err == nil {
@@ -134,6 +143,35 @@ func (s *ScanService) Start(drive string) error {
 		}
 	}()
 	return nil
+}
+
+// scanResult levanta el árbol del disco: primero intenta leer el índice NTFS (MFT)
+// directo, que es mucho más rápido; si no está disponible (sin administrador, disco
+// que no es NTFS, volumen que no se abre) o falla a la mitad, recorre el disco como
+// siempre.
+func scanResult(ctx context.Context, drive, root string, tracker *scanner.Tracker, swap func(*scanner.Tracker)) (*scanner.Result, error) {
+	if scanRootOverride == "" && mft.Available(drive) {
+		if result, err := scanFromMft(ctx, drive, tracker); err == nil {
+			return result, nil
+		}
+		// El avance empezó de nuevo: la interfaz consulta el tracker nuevo.
+		tracker = &scanner.Tracker{}
+		swap(tracker)
+	}
+	return scanner.ScanWith(ctx, root, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
+}
+
+// scanFromMft lee la MFT del disco y arma el árbol con ella.
+func scanFromMft(ctx context.Context, drive string, tracker *scanner.Tracker) (*scanner.Result, error) {
+	path := drive + `\`
+	tracker.SetCurrent(path)
+	records, err := mft.Read(ctx, drive, func(rec mft.Record) {
+		tracker.Count(rec.IsDir, rec.Allocated)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return scanner.Build(records, path, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates}), nil
 }
 
 func (s *ScanService) setState(state string) {
@@ -295,6 +333,62 @@ func (s *ScanService) candidates() ([]scanner.Candidate, int, error) {
 	return s.result.Candidates(), s.generation, nil
 }
 
+// searchName busca por nombre en el índice del último escaneo. La búsqueda corre
+// fuera del candado porque el árbol ya no cambia; el consejo se lee del reporte
+// vigente, y un escaneo nuevo lo invalida por generación.
+func (s *ScanService) searchName(filter scanner.NameFilter) (scanner.NameMatch, map[string]rules.Advice, error) {
+	s.mu.Lock()
+	result := s.result
+	findings, catalog := s.findings, s.catalog
+	s.mu.Unlock()
+	if result == nil {
+		return scanner.NameMatch{}, nil, errNoScan
+	}
+	match := result.SearchName(filter)
+	advice := make(map[string]rules.Advice, len(match.Results))
+	for _, entry := range match.Results {
+		if finding, ok := findings[entry.Path]; ok {
+			advice[entry.Path] = finding.Advice
+		} else if explained, ok := catalog.Explain(entry.Path, entry.IsDir); ok {
+			advice[entry.Path] = explained
+		}
+	}
+	return match, advice, nil
+}
+
+// fileSpecs lista todos los archivos del último escaneo, para buscar en su
+// contenido. El árbol no cambia después del escaneo, así que puede correr sin candado.
+func (s *ScanService) fileSpecs() ([]search.Spec, int, error) {
+	s.mu.Lock()
+	result := s.result
+	generation := s.generation
+	s.mu.Unlock()
+	if result == nil {
+		return nil, generation, errNoScan
+	}
+	specs := make([]search.Spec, 0, 1024)
+	result.WalkFiles(func(file scanner.FileSpec) bool {
+		specs = append(specs, search.Spec{Path: file.Path, Size: file.Size, CloudOnly: file.CloudOnly})
+		return true
+	})
+	return specs, generation, nil
+}
+
+// explainAt dice el consejo vigente de una ruta, sin volver a consultar git.
+// Sirve para anotar resultados de búsqueda con el mismo semáforo del escaneo.
+func (s *ScanService) explainAt(path string) (rules.Advice, bool) {
+	s.mu.Lock()
+	findings, catalog := s.findings, s.catalog
+	s.mu.Unlock()
+	if catalog == nil {
+		return rules.Advice{}, false
+	}
+	if finding, ok := findings[path]; ok {
+		return finding.Advice, true
+	}
+	return catalog.Explain(path, false)
+}
+
 func (s *ScanService) currentGeneration() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -311,4 +405,10 @@ func (s *ScanService) scannedDrive() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.drive
+}
+
+// Elevated dice si la app va con permisos de administrador, que abren la
+// lectura del índice NTFS: el escaneo rápido.
+func (s *ScanService) Elevated() bool {
+	return perf.Elevated()
 }

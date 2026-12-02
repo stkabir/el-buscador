@@ -1,9 +1,11 @@
 import { createContext, render } from "preact";
 import { useContext, useEffect, useMemo, useState } from "preact/hooks";
 import { CleanupService, DiskService, ScanService } from "../bindings/el-buscador";
+import { AdviceText, LevelChip, type Advice, type AdviceMap } from "./advice";
 import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing } from "./cleanup";
 import { Duplicates } from "./duplicates";
 import { DiskMap } from "./map";
+import { Search } from "./search";
 import { UpdateBar, VersionNote } from "./update";
 import { dictionary, I18n, initialLang, makeFormat, saveLang, useI18n, type Lang } from "./i18n";
 import "./style.css";
@@ -14,9 +16,7 @@ type Summary = Awaited<ReturnType<typeof ScanService.Summary>>;
 type Folder = Awaited<ReturnType<typeof ScanService.Listing>>;
 type Entry = NonNullable<Summary["topFiles"]>[number];
 type Finding = NonNullable<Summary["dev"]["findings"]>[number];
-type Advice = Finding["advice"];
-type AdviceMap = Summary["advice"];
-type Tab = "files" | "dirs" | "map" | "dev" | "dups" | "explore";
+type Tab = "files" | "dirs" | "map" | "dev" | "dups" | "search" | "explore";
 
 const POLL_MS = 250;
 const GB = 1024 ** 3;
@@ -142,6 +142,13 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
   const { usage, drives, onDrive, usageFailed, status, onStart } = props;
   const { t, format } = useI18n();
   const usedPercent = usage ? ((usage.total - usage.free) / usage.total) * 100 : 0;
+  const [elevated, setElevated] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    ScanService.Elevated()
+      .then((value) => setElevated(!!value))
+      .catch(() => setElevated(false));
+  }, []);
 
   return (
     <main class="relative flex h-full flex-col items-center justify-center gap-8 px-6 text-center">
@@ -173,6 +180,8 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
       >
         {t.scanButton}
       </button>
+
+      {elevated === false && <p class="text-xs text-gray-500">{t.adminHint}</p>}
 
       {drives.length > 1 && (
         <div class="flex flex-wrap items-center justify-center gap-2 text-sm text-gray-400" role="group" aria-label={t.otherDrives}>
@@ -234,6 +243,13 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const [cleaning, setCleaning] = useState<string[] | null>(null);
   const [dupDialog, setDupDialog] = useState(false);
   const [freeing, setFreeing] = useState<string | null>(null);
+  const [exploreTarget, setExploreTarget] = useState("");
+
+  // Un resultado de búsqueda abre su carpeta en Explorar.
+  function openInExplorer(path: string) {
+    setExploreTarget(path);
+    setTab("explore");
+  }
 
   const selection = useMemo(
     () => ({
@@ -270,6 +286,8 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     { id: "map", label: t.tabMap },
     ...(findings.length > 0 ? [{ id: "dev" as const, label: t.tabDev }] : []),
     { id: "dups", label: t.tabDuplicates },
+    { id: "search", label: t.tabSearch },
+    { id: "perf", label: t.tabPerf },
     { id: "explore", label: t.tabExplore },
   ];
 
@@ -324,8 +342,9 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         {tab === "files" && <EntryList entries={summary.topFiles ?? []} advice={summary.advice} showPath />}
         {tab === "dirs" && <EntryList entries={summary.topDirs ?? []} advice={summary.advice} showPath />}
         {tab === "dev" && <DevTrash findings={findings} safeSize={summary.dev.safeSize} />}
-        {tab === "explore" && <Explorer root={summary.root} />}
+        {tab === "explore" && <Explorer root={summary.root} target={exploreTarget} />}
         {tab === "map" && <DiskMap root={summary.root} removed={removed} onList={() => setTab("explore")} />}
+        {tab === "search" && <Search onExplore={openInExplorer} />}
         {/* Sigue montada al cambiar de pestaña: una búsqueda larga y sus elecciones no se pierden. */}
         <div hidden={tab !== "dups"} class="h-full">
           <Duplicates onDialog={setDupDialog} onCleaned={onCleaned} onRescan={onRescan} />
@@ -437,11 +456,16 @@ function FindingList({ title, findings }: { title: string; findings: Finding[] }
   );
 }
 
-function Explorer({ root }: { root: string }) {
+function Explorer({ root, target }: { root: string; target: string }) {
   const { t, format } = useI18n();
   const [path, setPath] = useState(root);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [failed, setFailed] = useState(false);
+
+  // Un salto desde la búsqueda abre la carpeta pedida.
+  useEffect(() => {
+    if (target) setPath(target);
+  }, [target]);
 
   useEffect(() => {
     let current = true;
@@ -561,31 +585,6 @@ function EntryList(props: {
         );
       })}
     </ul>
-  );
-}
-
-const chipStyles: Record<string, string> = {
-  safe: "bg-emerald-950 text-emerald-300",
-  review: "bg-amber-950 text-amber-300",
-  keep: "bg-red-950 text-red-300",
-};
-
-function LevelChip({ advice }: { advice: Advice }) {
-  const { t } = useI18n();
-  const labels: Record<string, string> = { safe: t.levelSafe, review: t.levelReview, keep: t.levelKeep };
-  return (
-    <span class={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${chipStyles[advice.level]}`}>{labels[advice.level]}</span>
-  );
-}
-
-function AdviceText({ advice }: { advice: Advice }) {
-  const { lang } = useI18n();
-  const action = advice.action[lang];
-  return (
-    <p class="mt-0.5 text-xs text-gray-400">
-      {advice.reason[lang]}
-      {action && ` ${action}`}
-    </p>
   );
 }
 

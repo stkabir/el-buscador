@@ -25,6 +25,7 @@ func main() {
 	scan := &ScanService{}
 	cleanup := &CleanupService{scan: scan}
 	dups := &DuplicateService{scan: scan}
+	search := &SearchService{scan: scan}
 	updates := &UpdateService{scan: scan, cleanup: cleanup, dups: dups}
 	app := application.New(application.Options{
 		Name:        "El Buscador",
@@ -34,6 +35,7 @@ func main() {
 			application.NewService(scan),
 			application.NewService(cleanup),
 			application.NewService(dups),
+			application.NewService(search),
 			application.NewService(updates),
 		},
 		Assets: application.AssetOptions{
