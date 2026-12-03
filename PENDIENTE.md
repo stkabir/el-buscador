@@ -1,10 +1,10 @@
 # El Buscador: estado y pendientes
 
-Última actualización: 2026-12-02. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
+Última actualización: 2026-12-03. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
 
 ## Estado actual
 
-**Todo el código está commiteado desde diciembre de 2026: fases 0-5, más búsqueda por nombre y contenido, lectura del índice NTFS (MFT) y pestaña Rendimiento. Además: vista simple/avanzada con tarjetas de recuperación y modos de vista por pestaña (agrupadores, Dónde se repite en duplicados, mosaico con miniaturas en fotos) — 2026-12-02.**
+**Publicada la `v0.9.0` (2026-12-03, release en GitHub con instalador y firma). Todo el código está commiteado: fases 0-5, más búsqueda por nombre y contenido, lectura del índice NTFS (MFT) y pestaña Rendimiento. Además: vista simple/avanzada con tarjetas de recuperación y modos de vista por pestaña (agrupadores, Dónde se repite en duplicados, mosaico con miniaturas en fotos), archivos sin abrir hace mucho, y fases con porcentaje real del MFT — 2026-12-02.**
 
 La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los muestra en un mapa, navega carpetas, marca Seguro/Revisar/No tocar, detecta basura dev, encuentra archivos duplicados, busca por nombre al instante y por contenido de archivos, y funciona en español e inglés. Limpia lo que el usuario confirma: manda a la papelera, ejecuta el comando oficial o pide liberar espacio en carpetas sincronizadas.
 
@@ -297,11 +297,9 @@ Medido en el equipo de Kabir (2026-11-03): búsqueda de 3 min 16 s sobre 19,242 
 
 ## Publicar y actualizar
 
-Listo en código, sin ejecutar contra GitHub. Nada se ha publicado.
+**Publicado: `v0.9.0` el 2026-12-03** — primera versión pública. El repo `stkabir/el-buscador` ya es **público**, el workflow corrió y pasó completo (compilar, probar, instalador NSIS por usuario, firma para el actualizador, release con `el-buscador.exe`, su `.sig`, `checksums.txt` y `el-buscador-amd64-installer.exe`). Las copias instaladas lo detectan al abrir.
 
-**Falta decidir:** el repo `stkabir/el-buscador` es privado, y las copias instaladas no pueden leer los releases de un repo privado sin incrustar un token, lo que no se debe hacer. Hay que hacerlo público, o publicar en un repo público aparte.
-
-**Primera vez:**
+**Primera vez (ya hecho):**
 
 ```bash
 gh secret set EL_BUSCADOR_SIGNING_KEY < ~/.el-buscador/update-signing-key.txt
@@ -324,19 +322,15 @@ Cómo funciona:
 
 ### Por verificar al publicar
 
-- [ ] El workflow nunca ha corrido: instalar NSIS, los tests en el runner (usan la papelera real) y crear el release.
-- [ ] Instalador por usuario: `makensis` no está en este equipo. Comprobar que instala en `%LOCALAPPDATA%\Programs`, donde el updater puede escribir. Instalar en `Program Files` haría fallar la actualización.
-- [ ] Progreso de descarga: en el E2E termina demasiado rápido para verlo.
-- [ ] Actualizar con la app abierta en otro equipo y con conexión lenta.
-- [ ] SmartScreen: sin firma de código avisa al descargar el instalador. Las actualizaciones las baja la app, así que no deberían disparar ese aviso, pero no se ha comprobado.
+- [x] El workflow corrió: `v0.1.0` en 2026-11-21 (la segunda corrida pasó) y `v0.9.0` en 2026-12-03, ambos en verde.
+- [x] Instalador por usuario: el workflow instala NSIS por choco y `wails3 task windows:package INSTALL_SCOPE=user` terminó bien; falta comprobar **en una PC limpia** que instala en `%LOCALAPPDATA%\Programs` y que el updater puede reemplazarlo.
+- [ ] Probar la **actualización real** desde una copia instalada (`v0.1.0` → `v0.9.0`) en otro equipo y con conexión lenta.
+- [ ] SmartScreen: sin firma de código avisa al descargar el instalador. Las actualizaciones las baja la app, así que no deberían disparar ese aviso, pero no se ha comprobado. La firma del actualizador no es un certificado de código: para el instalador siguen las opciones (SignPath Foundation, Certum).
 
 ## Fase 5: publicación
 
-- Landing con Astro + Tailwind.
-- Distribución por `winget` y `scoop`.
-- README con límites conocidos.
-- Revisar el nombre: "El Buscador" cuesta encontrarlo en Google. Decidir antes de comprar dominio.
-- Firma de código: sin ella, SmartScreen alerta a usuarios. Azure Artifact Signing no admite México. Opciones por revisar: SignPath Foundation (gratis, requiere repo público y proyecto con visibilidad) y Certum Open Source (~€25-49).
+- Firma de código: sin ella, SmartScreen alerta a usuarios. Azure Artifact Signing no admite México. Opciones por revisar: SignPath Foundation (gratis, requiere repo público — ya lo es — y proyecto con visibilidad) y Certum Open Source (~€25-49).
+- Landing con Astro + Tailwind, distribución por `winget`/`scoop`, README con límites conocidos, y revisar el nombre: "El Buscador" cuesta encontrarlo en Google (decidir antes de comprar dominio).
 
 ## Pendientes de fases ya hechas
 
