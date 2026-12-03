@@ -12,12 +12,16 @@ type Startup = NonNullable<Report["startups"]>[number];
 // pending es lo que está por hacerse: nada cambia sin el paso de confirmación.
 type Pending = { kind: "apply" | "revert" | "restore"; rec: Suggestion } | { kind: "startup-off" | "startup-on"; entry: Startup };
 
-export function Performance(props: { onOpen: (tab: "dev" | "dups") => void; onExplore: (path: string) => void }) {
+export function Performance(props: { onOpen: (tab: "dev" | "dups") => void; onExplore: (path: string) => void; simple?: boolean }) {
 	const { t, format } = useI18n();
 	const [report, setReport] = useState<Report | null>(null);
 	const [failed, setFailed] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [pending, setPending] = useState<Pending | null>(null);
+
+	// Ajustes que cambian la apariencia o el comportamiento de Windows sin
+	// liberar disco: solo se muestran en la vista avanzada.
+	const cosmetic = new Set(["transparency", "animations", "menu-delay", "game-dvr", "power-plan"]);
 
 	function reload() {
 		PerformanceService.Recommendations()
@@ -43,7 +47,9 @@ export function Performance(props: { onOpen: (tab: "dev" | "dups") => void; onEx
 	if (failed) return <p class="py-6 text-red-300">{t.perfFailed}</p>;
 	if (!report) return <p class="py-6 text-gray-400">{t.loading}</p>;
 
-	const recs = report.suggestions ?? [];
+	const all = report.suggestions ?? [];
+	const recs = props.simple ? all.filter((rec) => !cosmetic.has(rec.id)) : all;
+	const hidden = all.length - recs.length;
 
 	async function run(perform: () => Promise<unknown>) {
 		setBusy(true);
@@ -83,7 +89,8 @@ export function Performance(props: { onOpen: (tab: "dev" | "dups") => void; onEx
 	return (
 		<div class="flex flex-col gap-3">
 			{report.total > 0 && <p class="text-sm text-gray-400">{t.perfFreeNote(format.size(report.free), format.size(report.total))}</p>}
-			{recs.length === 0 && <p class="py-6 text-gray-400">{t.perfNothing}</p>}
+			{recs.length === 0 && hidden === 0 && <p class="py-6 text-gray-400">{t.perfNothing}</p>}
+			{hidden > 0 && <p class="text-xs text-gray-500">{t.perfSimpleNote}</p>}
 			<ul class="divide-y divide-gray-800/70">
 				{recs.map((rec) => (
 					<SuggestionRow

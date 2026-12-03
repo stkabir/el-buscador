@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { DuplicateService } from "../bindings/el-buscador";
 import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, secondaryButton } from "./cleanup";
 import { useI18n } from "./i18n";
+import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
 type Report = Awaited<ReturnType<typeof DuplicateService.Report>>;
 type Group = NonNullable<Report["groups"]>[number];
@@ -36,6 +37,29 @@ function toDelete(group: Group, kept: string[] | undefined): Copy[] {
   return copiesOf(group).filter((copy) => !copy.locked && !kept.includes(copy.path));
 }
 
+// Dónde suele vivir la copia "buena": carpetas de uso diario frente a carpetas
+// que generan los programas. Es solo una sugerencia visual, nunca una marca.
+const personalHints = ["\\documents", "\\desktop", "\\pictures", "\\downloads", "\\videos", "\\music", "\\fotos", "\\fototeca", "\\iclouddrive", "\\onedrive"];
+const generatedHints = ["\\node_modules\\", "\\.git\\", "\\build\\", "\\dist\\", "\\target\\", "\\.cache\\", "\\cache\\", "\\temp\\", "\\tmp\\", "\\appdata\\", "$recycle.bin", "\\windows\\", "\\program files", "\\programdata"];
+
+function copyScore(path: string): number {
+  const lower = path.toLowerCase();
+  let score = 0;
+  if (personalHints.some((hint) => lower.includes(hint))) score += 3;
+  if (generatedHints.some((hint) => lower.includes(hint))) score -= 3;
+  if (lower.includes("\\users\\")) score += 1;
+  return score;
+}
+
+/** La copia que sugerimos conservar. Solo con ganador claro: en empate no se
+    sugiere nada, porque la decisión es del usuario. */
+function suggestedCopy(copies: Copy[]): string | undefined {
+  if (copies.length < 2) return undefined;
+  const scored = copies.map((copy) => ({ path: copy.path, score: copyScore(copy.path) }));
+  scored.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
+  return scored[0].score > scored[1].score ? scored[0].path : undefined;
+}
+
 export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned: (paths: string[]) => void; onRescan: () => void }) {
   const { onDialog, onCleaned, onRescan } = props;
   const { t, format } = useI18n();
@@ -46,6 +70,8 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
   const [shown, setShown] = useState(PAGE);
   const [confirming, setConfirming] = useState(false);
   const [folders, setFolders] = useState<string[]>([]);
+  const [view, setView] = useStoredView<"groups" | "where">("dups", "groups");
+  const [pair, setPair] = useState<{ a: string; b: string } | null>(null);
 
   const searching = status?.state === "searching";
 
@@ -138,6 +164,49 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
   }
 
   const groups = report?.groups ?? [];
+
+  // Dónde se repite: pares de carpetas que comparten copias, del que más
+  // libera al que menos. Un grupo que vive todo en una carpeta no forma par.
+  const where = useMemo(() => {
+    const pairs = new Map<string, { a: string; b: string; groups: number; size: number }>();
+    let same = { groups: 0, size: 0 };
+    for (const group of groups) {
+      const distinct = new Map<string, string>();
+      for (const copy of copiesOf(group)) {
+        const folder = folderOf(copy.path);
+        distinct.set(folder.toLowerCase(), folder);
+      }
+      const list = Array.from(distinct.values());
+      if (list.length < 2) {
+        same.groups++;
+        same.size += group.reclaimable;
+        continue;
+      }
+      for (let i = 0; i < list.length; i++) {
+        for (let j = i + 1; j < list.length; j++) {
+          const [a, b] = [list[i], list[j]].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase()));
+          const key = `${a.toLowerCase()}|${b.toLowerCase()}`;
+          const entry = pairs.get(key) ?? { a, b, groups: 0, size: 0 };
+          entry.groups++;
+          entry.size += group.reclaimable;
+          pairs.set(key, entry);
+        }
+      }
+    }
+    return {
+      pairs: Array.from(pairs.entries()).map(([key, value]) => ({ key, ...value })).sort((a, b) => b.size - a.size),
+      same,
+    };
+  }, [groups]);
+
+  // Con filtro activo, la lista de grupos solo muestra los del par elegido.
+  const visibleGroups = pair
+    ? groups.filter((group) => {
+        const lower = copiesOf(group).map((copy) => folderOf(copy.path).toLowerCase());
+        return lower.includes(pair.a.toLowerCase()) && lower.includes(pair.b.toLowerCase());
+      })
+    : groups;
+
   const selection = useMemo(() => {
     let count = 0;
     let size = 0;
@@ -162,17 +231,41 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
           {groups.length > 0 ? t.dupFound(format.size(report.reclaimable), format.number(groups.length)) : t.dupNone}
         </h2>
         <p class="text-sm text-gray-400">{t.dupIdentical}</p>
-        <button
-          type="button"
-          class={`${secondaryButton} mt-2 !px-3 !py-1 !text-xs`}
-          onClick={() => {
-            setReport(null);
-            setKept({});
-            setStatus({ ...status, state: "idle" });
-          }}
-        >
-          {folders.length > 0 ? t.dupChangeFolders : t.dupChooseFolders}
-        </button>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <Segmented
+            label={t.dupViewGroups}
+            value={view}
+            options={[
+              { id: "groups", label: t.dupViewGroups, hint: t.dupIdentical },
+              { id: "where", label: t.dupViewWhere, hint: t.dupWhereHint },
+            ]}
+            onChange={setView}
+          />
+          <button
+            type="button"
+            class={`${secondaryButton} !px-3 !py-1.5 !text-xs`}
+            onClick={() => {
+              setReport(null);
+              setKept({});
+              setStatus({ ...status, state: "idle" });
+            }}
+          >
+            {folders.length > 0 ? t.dupChangeFolders : t.dupChooseFolders}
+          </button>
+          {pair && view === "groups" && (
+            <span class="flex items-center gap-2 rounded-lg bg-amber-950/60 px-2 py-1 text-xs text-amber-200">
+              {t.dupFilterOn(nameOf(pair.a), nameOf(pair.b))}
+              <button
+                type="button"
+                onClick={() => setPair(null)}
+                class={`cursor-pointer rounded px-1 hover:bg-gray-800 ${focusRing}`}
+                aria-label={t.dupFilterClear}
+              >
+                ✕
+              </button>
+            </span>
+          )}
+        </div>
         {report.canceled && (
           <p class="mt-2 flex flex-wrap items-center gap-3 text-sm text-amber-200">
             {t.dupStopped}
@@ -189,15 +282,49 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
         {report.unreadable > 0 && <p class="mt-2 text-sm text-gray-400">{t.dupUnreadable(format.number(report.unreadable))}</p>}
       </div>
 
-      <ul class="divide-y divide-gray-800/70">
-        {groups.slice(0, shown).map((group) => (
-          <GroupRow key={group.hash} group={group} kept={kept[group.hash]} keepRootOf={keepRootOf} onKeep={keepOne} onKeepFolder={keepFolder} />
-        ))}
-      </ul>
-      {groups.length > shown && (
-        <button type="button" class={`${secondaryButton} my-3 self-center`} onClick={() => setShown(shown + PAGE)}>
-          {t.dupShowMore(format.number(groups.length - shown))}
-        </button>
+      {view === "where" ? (
+        <div class="min-h-0 flex-1 overflow-y-auto">
+          {where.pairs.length === 0 && where.same.groups === 0 && <p class="py-4 text-gray-400">{t.dupWhereEmpty}</p>}
+          <ul class="divide-y divide-gray-800/70">
+            {where.pairs.map((entry) => (
+              <li key={entry.key}>
+                <button
+                  type="button"
+                  title={`${entry.a} ↔ ${entry.b}`}
+                  onClick={() => {
+                    setPair({ a: entry.a, b: entry.b });
+                    setShown(PAGE);
+                    setView("groups");
+                  }}
+                  class={`flex w-full items-baseline gap-4 px-2 py-2 text-left ${focusRing} cursor-pointer rounded hover:bg-gray-800/60`}
+                >
+                  <span class="min-w-0 flex-1 truncate" dir="ltr">
+                    {t.dupWherePair(nameOf(entry.a), nameOf(entry.b))}
+                  </span>
+                  <span class="shrink-0 text-sm text-gray-400">{t.dupWhereRow(format.number(entry.groups), format.size(entry.size))}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {where.same.groups > 0 && (
+            <p class="px-2 py-2 text-sm text-gray-400">
+              {t.dupWhereSame(format.number(where.same.groups), format.size(where.same.size))}
+            </p>
+          )}
+        </div>
+      ) : (
+        <>
+          <ul class="divide-y divide-gray-800/70">
+            {visibleGroups.slice(0, shown).map((group) => (
+              <GroupRow key={group.hash} group={group} kept={kept[group.hash]} keepRootOf={keepRootOf} onKeep={keepOne} onKeepFolder={keepFolder} />
+            ))}
+          </ul>
+          {visibleGroups.length > shown && (
+            <button type="button" class={`${secondaryButton} my-3 self-center`} onClick={() => setShown(shown + PAGE)}>
+              {t.dupShowMore(format.number(visibleGroups.length - shown))}
+            </button>
+          )}
+        </>
       )}
 
       {selection.count > 0 && (
@@ -296,13 +423,16 @@ function Searching({ status }: { status: SearchStatus }) {
   const { t, format } = useI18n();
   const { phase, done, total, bytes, bytesGoal, current } = status.progress;
   const full = phase === "full";
+  const seconds = useElapsed();
   return (
     <div class="flex flex-col items-center gap-4 py-10 text-center">
       <div role="status">
+        <Spinner class="mx-auto mb-4 block" />
         <h2 class="text-xl font-semibold">{full ? t.dupComparing : t.dupNarrowing}</h2>
         <p class="mt-2 text-sm text-gray-400">
           {t.dupProgress(format.number(done), format.number(total))}
           {full && bytesGoal > 0 && ` · ${format.size(bytes)} / ${format.size(bytesGoal)}`}
+          {seconds > 0 && ` · ${t.elapsed(elapsedText(seconds))}`}
         </p>
       </div>
       <p class="w-full max-w-2xl truncate text-sm text-gray-500" dir="ltr" title={current}>
@@ -319,6 +449,7 @@ function GroupRow(props: { group: Group; kept: string[] | undefined; keepRootOf:
   const { group, kept, keepRootOf, onKeep, onKeepFolder } = props;
   const { t, format } = useI18n();
   const copies = copiesOf(group);
+  const suggestion = suggestedCopy(copies);
   const lockedText: Record<string, string> = { tracked: t.dupLockedGit, keep: t.dupLockedKeep, manual: t.dupLockedManual };
   return (
     <li class="px-2 py-3">
@@ -336,6 +467,7 @@ function GroupRow(props: { group: Group; kept: string[] | undefined; keepRootOf:
         {copies.map((copy) => {
           const keepRoot = keepRootOf(copy.path);
           const isKept = kept?.includes(copy.path) ?? false;
+          const suggested = !isKept && suggestion === copy.path;
           const deleting = !!kept && kept.length > 0 && !isKept && !copy.locked;
           return (
             <div key={copy.path} class="flex items-start gap-2 py-1">
@@ -350,6 +482,7 @@ function GroupRow(props: { group: Group; kept: string[] | undefined; keepRootOf:
                 <p class={`text-sm break-all ${deleting ? "text-gray-500 line-through" : "text-gray-200"}`}>{copy.path}</p>
                 <p class="text-xs text-gray-500">
                   {t.dupModified(format.ago(copy.modified))}
+                  {suggested && <SuggestedBadge hint={t.dupSuggestedHint} />}
                   {isKept && <span class="text-emerald-300"> · {t.dupKeeping}</span>}
                   {copy.locked && <span class="text-amber-200"> · {lockedText[copy.locked] ?? t.dupLockedKeep}</span>}
                   {copy.synced && <span class="text-amber-200"> · {t.dupSynced}</span>}
@@ -369,6 +502,19 @@ function GroupRow(props: { group: Group; kept: string[] | undefined; keepRootOf:
         })}
       </fieldset>
     </li>
+  );
+}
+
+/** Insignia de sugerencia: es solo orientación, nada viene premarcado. */
+export function SuggestedBadge({ hint }: { hint: string }) {
+  const { t } = useI18n();
+  return (
+    <span
+      class="ml-1 shrink-0 rounded-full bg-emerald-950 px-1.5 py-0.5 align-middle text-[10px] font-medium text-emerald-300"
+      title={hint}
+    >
+      {t.dupSuggested}
+    </span>
   );
 }
 

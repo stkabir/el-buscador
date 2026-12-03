@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { CleanupService } from "../bindings/el-buscador";
 import { useI18n } from "./i18n";
+import { Spinner, elapsedText, useElapsed } from "./views";
 
 type Plan = Awaited<ReturnType<typeof CleanupService.Plan>>;
 type PlanItem = NonNullable<Plan["items"]>[number];
@@ -211,14 +212,19 @@ function Confirm(props: { plan: Plan; onCancel: () => void; onConfirm: (items: P
 
 export function Running({ status, onStop }: { status: CleanStatus; onStop: () => void }) {
   const { t, format } = useI18n();
+  const seconds = useElapsed();
   const finished = status.outcomes?.length ?? 0;
   const current = Math.min(finished + 1, status.total);
   return (
     <>
       <div role="status">
+        <Spinner class="mb-2" />
         <h2 id="clean-title" class="text-xl font-semibold">
           {t.cleaningTitle(format.number(current), format.number(status.total))}
         </h2>
+        <p class="mt-1 text-sm text-gray-400">
+          {t.elapsed(elapsedText(seconds))}
+        </p>
       </div>
       <p class="mt-2 text-sm break-all text-gray-400">{status.current || " "}</p>
       {status.output && <Output text={status.output} />}
@@ -246,10 +252,21 @@ export function Finished(props: { status: CleanStatus; onClose: () => void; onRe
         </h2>
       </div>
       <div class="mt-2 space-y-1 text-sm text-gray-200">
-        {status.trashed > 0 && <p>{t.doneTrashed(format.size(status.trashed))}</p>}
         {commands > 0 && <p>{t.doneCommands(format.number(commands))}</p>}
         {status.freedOk && <p>{status.freed > 0 ? t.doneFreed(format.size(status.freed)) : t.doneNoFree}</p>}
       </div>
+
+      {status.trashed > 0 && (
+        <div class="mt-3 rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-4 py-3" role="note">
+          <p class="text-sm font-semibold text-emerald-200">{t.doneStep2Title}</p>
+          <p class="mt-1 text-sm text-gray-300">{t.doneTrashed(format.size(status.trashed))}</p>
+          <div class="mt-3">
+            <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(console.error)}>
+              {t.openBin}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div class="mt-3 min-h-0 flex-1 overflow-y-auto">
         {problems.length > 0 && (
@@ -274,11 +291,6 @@ export function Finished(props: { status: CleanStatus; onClose: () => void; onRe
       </div>
 
       <div class="mt-4 flex flex-wrap justify-end gap-2">
-        {status.trashed > 0 && (
-          <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(console.error)}>
-            {t.openBin}
-          </button>
-        )}
         <button type="button" class={secondaryButton} onClick={onRescan}>
           {t.rescan}
         </button>

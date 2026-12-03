@@ -14,8 +14,14 @@ export const chipStyles: Record<string, string> = {
 export function LevelChip({ advice }: { advice: Advice }) {
   const { t } = useI18n();
   const labels: Record<string, string> = { safe: t.levelSafe, review: t.levelReview, keep: t.levelKeep };
+  const hints: Record<string, string> = { safe: t.levelSafeHint, review: t.levelReviewHint, keep: t.levelKeepHint };
   return (
-    <span class={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${chipStyles[advice.level]}`}>{labels[advice.level]}</span>
+    <span
+      class={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${chipStyles[advice.level]}`}
+      title={hints[advice.level]}
+    >
+      {labels[advice.level]}
+    </span>
   );
 }
 
