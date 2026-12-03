@@ -280,7 +280,7 @@ func TestRealMFTDebug(t *testing.T) {
 	if !Available(drive) {
 		t.Skip("sin administrador")
 	}
-	records, err := Read(context.Background(), drive, nil)
+	records, err := Read(context.Background(), drive, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

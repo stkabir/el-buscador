@@ -114,18 +114,35 @@ type Listing struct {
 	OtherSize  int64   `json:"otherSize"`
 }
 
-// Progress es una foto del avance de un escaneo.
+// Progress es una foto del avance de un escaneo. Phase dice en qué está: ""
+// es el recorrido normal de carpetas, "index" es la lectura del índice NTFS y
+// "build" el armado del árbol con él. Los bytes van llenos solo en "index" y
+// son los que dan el porcentaje real de la lectura.
 type Progress struct {
 	Files   int64  `json:"files"`
 	Dirs    int64  `json:"dirs"`
 	Size    int64  `json:"size"`
 	Current string `json:"current"`
+	Phase   string `json:"phase"`
+	// Bytes leídos y por leer del índice NTFS: solo llenos en phase "index",
+	// y son los que dan el porcentaje real.
+	BytesRead  int64 `json:"bytesRead"`
+	BytesTotal int64 `json:"bytesTotal"`
 }
+
+// Fases del escaneo que no recorre carpetas.
+const (
+	PhaseIndex = "index"
+	PhaseBuild = "build"
+)
 
 // Tracker expone el avance de un escaneo en curso.
 type Tracker struct {
 	files, dirs, size atomic.Int64
 	current           atomic.Pointer[string]
+	phase             atomic.Pointer[string]
+	bytesRead         atomic.Int64
+	bytesTotal        atomic.Int64
 }
 
 // Snapshot devuelve el avance actual.
@@ -134,6 +151,11 @@ func (t *Tracker) Snapshot() Progress {
 	if current := t.current.Load(); current != nil {
 		p.Current = *current
 	}
+	if phase := t.phase.Load(); phase != nil {
+		p.Phase = *phase
+	}
+	p.BytesRead = t.bytesRead.Load()
+	p.BytesTotal = t.bytesTotal.Load()
 	return p
 }
 
@@ -151,6 +173,18 @@ func (t *Tracker) Count(isDir bool, size int64) {
 // SetCurrent fija la ruta que se muestra mientras avanza.
 func (t *Tracker) SetCurrent(path string) {
 	t.current.Store(&path)
+}
+
+// SetPhase marca la fase del escaneo: la lectura del índice NTFS o el armado
+// del árbol con él. La fase vacía es el recorrido normal de carpetas.
+func (t *Tracker) SetPhase(phase string) {
+	t.phase.Store(&phase)
+}
+
+// SetBytes anota cuánto del índice NTFS va leído, para el porcentaje real.
+func (t *Tracker) SetBytes(read, total int64) {
+	t.bytesRead.Store(read)
+	t.bytesTotal.Store(total)
 }
 
 // Result guarda el árbol de un escaneo para poder navegarlo.

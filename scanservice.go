@@ -191,17 +191,26 @@ func scanResult(ctx context.Context, drive, root string, tracker *scanner.Tracke
 	return scanner.ScanWith(ctx, root, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
 }
 
-// scanFromMft lee la MFT del disco y arma el árbol con ella.
+// scanFromMft lee la MFT del disco y arma el árbol con ella. Marca las fases
+// para que la interfaz muestre qué está pasando: la lectura del índice trae su
+// porcentaje real (se sabe cuánto mide la tabla), y el armado del árbol se
+// anuncia aparte porque es lo que tarda después de leer.
 func scanFromMft(ctx context.Context, drive string, tracker *scanner.Tracker) (*scanner.Result, error) {
 	path := drive + `\`
 	tracker.SetCurrent(path)
+	tracker.SetPhase(scanner.PhaseIndex)
 	records, err := mft.Read(ctx, drive, func(rec mft.Record) {
 		tracker.Count(rec.IsDir, rec.Allocated)
+	}, func(read, total int64) {
+		tracker.SetBytes(read, total)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return scanner.Build(records, path, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates}), nil
+	tracker.SetPhase(scanner.PhaseBuild)
+	result := scanner.Build(records, path, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
+	tracker.SetPhase("")
+	return result, nil
 }
 
 func (s *ScanService) setState(state string) {

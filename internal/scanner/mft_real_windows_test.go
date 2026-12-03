@@ -24,7 +24,7 @@ func TestRealMFT(t *testing.T) {
 	}
 
 	started := time.Now()
-	records, err := mft.Read(context.Background(), drive, nil)
+	records, err := mft.Read(context.Background(), drive, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

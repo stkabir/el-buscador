@@ -69,12 +69,14 @@ func fileSystem(drive string) string {
 
 // Read lee la MFT completa del disco y devuelve sus registros: archivos y carpetas,
 // sin la raíz ni los metafiles. onRecord recibe cada registro útil para pintar el
-// avance; puede ser nil.
+// avance; puede ser nil. onProgress recibe los bytes de la tabla ya leídos y su
+// total — que es lo único que da un porcentaje de verdad — por cada bloque; puede
+// ser nil.
 //
 // Windows no deja abrir $MFT por su nombre, así que se lee del handle del volumen:
 // el registro 0 de la MFT trae sus propias extensiones de clusters, y por ahí va
 // toda la tabla.
-func Read(ctx context.Context, drive string, onRecord func(Record)) ([]Record, error) {
+func Read(ctx context.Context, drive string, onRecord func(Record), onProgress func(read, total int64)) ([]Record, error) {
 	volume, err := openVolume(drive)
 	if err != nil {
 		return nil, fmt.Errorf("abrir el volumen %s: %w", drive, err)
@@ -179,6 +181,9 @@ func Read(ctx context.Context, drive string, onRecord func(Record)) ([]Record, e
 			}
 			readTotal += take
 			left -= take
+			if onProgress != nil {
+				onProgress(readTotal, valid)
+			}
 			if len(pending) == 0 {
 				flush(chunk[:take], logical)
 			} else {
