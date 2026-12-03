@@ -1,10 +1,10 @@
 # El Buscador: estado y pendientes
 
-Última actualización: 2026-12-01. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
+Última actualización: 2026-12-02. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
 
 ## Estado actual
 
-**Todo el código está commiteado desde diciembre de 2026: fases 0-5, más búsqueda por nombre y contenido, lectura del índice NTFS (MFT) y pestaña Rendimiento.**
+**Todo el código está commiteado desde diciembre de 2026: fases 0-5, más búsqueda por nombre y contenido, lectura del índice NTFS (MFT) y pestaña Rendimiento. Además: vista simple/avanzada con tarjetas de recuperación y modos de vista por pestaña (agrupadores, Dónde se repite en duplicados, mosaico con miniaturas en fotos) — 2026-12-02.**
 
 La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los muestra en un mapa, navega carpetas, marca Seguro/Revisar/No tocar, detecta basura dev, encuentra archivos duplicados, busca por nombre al instante y por contenido de archivos, y funciona en español e inglés. Limpia lo que el usuario confirma: manda a la papelera, ejecuta el comando oficial o pide liberar espacio en carpetas sincronizadas.
 
@@ -63,6 +63,48 @@ Revisión real de Liberar espacio, solo lectura: `EL_BUSCADOR_REAL_FREEUP='C:\ru
 ## Siguiente paso: probar Liberar espacio de verdad
 
 Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Funciones agregadas para el primer tester". Después: fase 5.
+
+## Vista simple y vista avanzada (nueva, 2026-12-02)
+
+La app tenía una capa experta completa (10 pestañas) pero le faltaba la capa simple *sobre* esa potencia. Ahora hay dos vistas, con interruptor en el encabezado de resultados y persistido en `localStorage` (`el-buscador-mode`; por defecto simple):
+
+- **Simple** (pestañas: Recuperar espacio, Mapa, Buscar, Explorar): la pestaña **Recuperar espacio** muestra el número known ("Puedes liberar hasta X" = basura dev segura + duplicados + fotos, cada uno solo si ya es conocido) y tarjetas: **Cosas repetidas** (dos botones: archivos/fotos, siempre), **Basura de programas** (solo si hay hallazgos, con su tamaño), **Hacer tu PC más rápido** (a Rendimiento) y **Explorar tu disco** (a Mapa). Duplicados y Fotos similares ya no compiten como dos pestañas de nivel 1: son acciones de una misma tarjeta.
+- **Una tarjeta puede llevar a una vista experta sin atraparte**: la navegación en simple = lo esencial + la pestaña en la que ya se está (`visible = tabs.filter(mode avanzado || SIMPLE_TABS.includes(id) || id === tab)` en `main.tsx`).
+- **Lo misplaced quedó en su lugar**: Buscar por contenido y la pestaña Rendimiento pierden sus piezas técnicas en simple (búsqueda por contenido oculta; en Rendimiento se filtran los ajustes cosméticos `transparency`, `animations`, `menu-delay`, `game-dvr`, `power-plan` por id en `performance.tsx`, con nota de que están en avanzada; apps de inicio y mitos se quedan). Archivos/Carpetas pesadas, Crecimiento y Basura dev ya no aparecen como pestañas de nivel 1 en simple.
+- **Mejoras incluidas en la misma tanda**:
+  - El resultado de limpieza muestra **"Siguiente paso: vacía la papelera"** en su propia caja con el botón (el botón del pie se quitó para no duplicar). Vale para la limpieza guiada, Duplicados y Fotos.
+  - **Insignia "Sugerida"** al conservar una copia: en Duplicados gana la copia en carpeta de uso diario (`personalHints`/`generatedHints` + puntaje en `duplicates.tsx`) y en Fotos la más grande; solo con ganador claro, nunca premarcada, con tooltip que lo explica.
+  - **Tooltips**: cada pestaña tiene su `title` (`hint*` en `i18n.ts`) y los chips del semáforo explican qué significa Seguro/Revisar/No tocar (`LevelChip` en `advice.tsx`).
+- **E2E**: `e2e-performance.mjs` verifica que en simple no se ofrecen ajustes de apariencia y que los mitos se quedan; `e2e-search.mjs` que en simple no se busca por contenido; `e2e.mjs` arranca en las tarjetas y pasa a avanzada. Los scripts fuerzan el modo con `click("Simple")`/`click("Avanzada")` porque la vista queda guardada entre corridas. Las pestañas se clican con coincidencia exacta en `e2e-search.mjs`: las tarjetas comparten prefijo con las pestañas y el ayudante `click` toma el último botón visible.
+
+Nota de entorno: existe una variable global `GOROOT=C:\laragon\bin\go\test` que rompe `wails3 build` ("package unsafe is not in std"). Quitarla de la sesión (`Remove-Item Env:GOROOT`) antes de compilar.
+
+### Ancho en pantalla completa (2026-12-02)
+
+- La pantalla de resultados vivía en `max-w-5xl` (1024 px), calibrado a la ventana inicial de 1000×618; maximizada en 1920 quedaban ~450 px vacíos por lado. Ahora: `max-w-[1600px]` + `px-6 xl:px-10` en `main.tsx`, y las tarjetas de Recuperar espacio pasan a `xl:grid-cols-4` (una fila en pantalla completa).
+- El mapa ya medía su contenedor con `ResizeObserver`, así que estira sin cambios. Diálogos, Home, intros y pantallas de progreso siguen acotados a propósito.
+- Decisión: la ventana inicial se queda en 1000×618.
+
+### Modos de vista por pestaña (2026-12-02): fase A y B
+
+**Nada de listas infinitas**: cada pestaña de listas tiene ahora un control segmentado (mismo estilo del conmutador Simple/Avanzada) para cambiar de modo, y cada pestaña recuerda la última vista usada (`localStorage`, llave `el-buscador-view-<pestaña>`). Todo vive en `frontend/src/views.tsx`.
+
+- **Fase A — agrupadores**: **Lista | Por carpeta | Por tipo** en Archivos, Carpetas y Buscar (por nombre); **Lista | Por carpeta** en Qué creció y Basura dev. `byFolder` junta por carpeta padre (del grupo más pesado al más ligero, grupos cerrados por default, tope de 25 con "Mostrar más"); `byType` junta por extensión en 9 categorías (Videos, Fotos, Música, Documentos, Comprimidos, Instaladores, Código y registros, Discos virtuales, Otros; carpetas van a Otros), abiertos por default. Adentro de cada grupo se reutiliza `EntryList`/`NameRow`/`ChangeRow`/`FindingList` tal cual: chips, casillas, Liberar espacio y revelar no se pierden. Los totales de los grupos son de lo más pesado listado, no del disco entero — la nota `typesNote` lo dice. El default es "Por tipo" en la vista simple y "Lista" en la avanzada.
+  - **Bug de la primera versión**: lo abierto/cerrado se calculaba al montar; en Buscar los resultados llegan después y los grupos quedaban colapsados. Ahora lo abierto se deriva del modo (`isOpen = toggled.get(key) ?? !collapsed`), con el clic del usuario encima.
+- **Fase B — Duplicados "Dónde se repite"**: segundo modo en la pestaña (`Segmented` Grupos/Dónde). Resume por **par de carpetas** que comparten copias: "F:\Fotos ↔ C:\…\Pictures — 340 grupos · 22 GB", del par que más libera al que menos, más la línea de grupos repetidos dentro de una misma carpeta. Clic en un par → filtra la vista de grupos a ese par (chip con "Quitar filtro"). La selección y la limpieza siguen tomando todos los grupos: el filtro solo es de vista.
+- **Fase C — Fotos en mosaico**: `PhotosService.Thumbnails(paths, px)` (batch, 4 decodificadores en paralelo) sobre el índice de la búsqueda vigente (`files`/`index` guardados en `Start`, ruta en minúsculas → lugar). `internal/photos/thumbs.go`: miniatura PNG a ~256 px con la misma guardia de monstruos del hash, caché en disco `%LOCALAPPDATA%\el-buscador\thumbs\` (llave ruta+tamaño+fecha+tile, tope 500 MB con desalojo por antigüedad en `TrimThumbs`). **Nunca abre un archivo solo en la nube**: esos tiles salen con ☁ y su explicación; los que fallan, con "!". La vista es **Mosaico** por default (radio de conservar sobre cada tile, insignia Sugerida, estados de nube/error); la Lista queda como alterna con todo el detalle. HEIC/RAW siguen sin miniatura (van a tile de error/nube según el caso); un decodificador vía `IShellItemImageFactory` (COM) es el siguiente paso si hace falta.
+- **E2E**: `e2e.mjs` recorre Lista/Por tipo/Por carpeta en Archivos (assert de categorías); `e2e-photos.mjs` verifica que el mosaico trae `<img>` de verdad y la lista no, antes del flujo de conservar (que funciona en las dos vistas). Importante al iterar: el E2E incrusta el `dist` del momento del build — tras cambiar el frontend hay que correr `pnpm --dir frontend run build` (o `wails3 build`) **antes** de `go build -tags e2e`, o se prueba contra el bundle viejo.
+- **Orden de pestañas y tarjetas (2026-12-02)**: de lo más común a lo más nicho — `Recuperar · Mapa · Explorar · Buscar · Archivos · Carpetas · Duplicados · Fotos · Rendimiento · Qué creció* · Basura dev*` (los condicionales al final: cuando aparecen no mueven a las demás). En simple queda `Recuperar · Mapa · Explorar · Buscar`. Las tarjetas de Recuperar siguen el mismo criterio (Cosas repetidas, Explorar, Rendimiento, Basura dev al final). El default en avanzada sigue siendo Archivos.
+- **Loader y reloj del escaneo (2026-12-02)**: la pantalla de progreso trae spinner (`animate-spin` con anillo) y "Lleva N s / N min N s" al lado de la cuenta de archivos, en escaneo y análisis. No hay tiempo *restante* porque durante el recorrido nadie sabe cuántos archivos tiene el disco; si algún día se quiere ETA, el MFT sí conoce el total de registros y podría dar % real.
+- **Fases y % real del MFT (2026-12-02)**: reporte de Kabir: el MFT tarda ~3 s (vs 7 s del recorrido) pero se siente con pausa al inicio. Causas: los primeros instantes (abrir volumen, FSCTL, registro 0, prealocar ~2 M de registros) el contador va en 0, y después `Build` corre con el contador congelado y la ruta muerta en `C:\`. Ahora `Progress` trae `phase` ("index" | "build" | ""), `bytesRead` y `bytesTotal` (llaves de `scanner.Tracker`; `mft.Read` reporta por bloque de 16 MB). La interfaz muestra "Leyendo el índice del disco…" con **barra y % reales** (la tabla tiene tamaño conocido), "Armando el mapa de tu disco…" en la fase de árbol, y la ruta congelada se esconde en ambas fases. El recorrido normal queda igual. Pendiente verlo a ojo con la app elevada (corrida MFT real).
+- **Archivos sin abrir hace mucho (2026-12-02)**: la pestaña Archivos tiene un filtro de antigüedad ("Sin abrir desde hace: Siempre | 6 meses | 1 año | 2 años"). `FileSpec`/`fileEntry`/`mft.Record` traen `Accessed` (recorrido: `FILE_ID_BOTH_DIR_INFO.lastAccessTime`; MFT: `$STANDARD_INFORMATION` en offset 0x18). `Result.OldFiles(cutoff, limit)` camina el árbol, deja fuera lo que va en 0 (sin dato) y lo que no cumple el corte, y devuelve el tope por tamaño con `OldFiles{Results, Total, Truncated}` (heap de mínimos como `SearchName`). `ScanService.OldFiles(days)` acota días a 1..3650 y usa `oldFilesLimit = 200`. La UI pide con `ScanService.OldFiles(days)` y muestra el encabezado con el total y la nota de honestidad: en muchos discos Windows deja de actualizar el último acceso, así que puede parecerse a la fecha de modificación. El filtro se recuerda (`el-buscador-view-files-age`).
+- **Por verificar**: revisar a ojo los grupos de carpeta con 200 carpetas distintas (el caso en que agrupar no ayuda), el resumen de pares con grupos que viven en 5+ carpetas (los pares suman el grupo completo por par), y la calidad de las miniaturas con la Fototeca real.
+
+### Por verificar de esta tanda
+
+- [ ] Revisar a ojo la vista simple en inglés, con ventana chica y con disco real (capturas de `e2e.mjs`: `3-recuperar.png` en `bin/`).
+- [ ] El número de la tarjeta de Cosas repetidas solo aparece si ya se buscó antes; confirmar que un usuario nuevo entiende por qué está vacío.
+- [ ] La insignia "Sugerida" con la Fototeca real: ¿la sugerencia coincide con lo que Kabir conservaría?
 
 ## Fotos similares (nueva, 2026-12-02)
 
