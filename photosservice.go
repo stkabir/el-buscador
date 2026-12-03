@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -78,6 +79,11 @@ type PhotosService struct {
 	cancel     context.CancelFunc
 	report     PhotosReport
 	generation int
+
+	// files/index son los candidatos de la búsqueda vigente: index mapea la
+	// ruta (en minúsculas) a su lugar en files, para las miniaturas.
+	files []photos.File
+	index map[string]int
 }
 
 // errNoLongerSimilar marca que al verificar ya no se parecen: no se toca nada.
@@ -104,6 +110,12 @@ func (s *PhotosService) Start() error {
 	tracker := &photos.Tracker{}
 	s.state, s.tracker, s.cancel, s.generation = photosSearching, tracker, cancel, generation
 	s.report = PhotosReport{Groups: []PhotoGroup{}}
+	// El índice para las miniaturas: ruta en minúsculas → lugar en files.
+	index := make(map[string]int, len(files))
+	for i, file := range files {
+		index[strings.ToLower(file.Path)] = i
+	}
+	s.files, s.index = files, index
 
 	go func() {
 		defer cancel()
@@ -129,6 +141,85 @@ func photoCachePath() string {
 		return filepath.Join(os.TempDir(), "el-buscador-phashes.db")
 	}
 	return filepath.Join(dir, "phashes.db")
+}
+
+// ThumbResult es la miniatura de una foto para el mosaico. Data trae un data
+// URL PNG; State dice "ok", "cloud" (está solo en la nube: no se abre) o
+// "error".
+type ThumbResult struct {
+	Path  string `json:"path"`
+	Data  string `json:"data"`
+	State string `json:"state"`
+}
+
+// Thumbnails arma las miniaturas de un lote de fotos, con 4 decodificadores en
+// paralelo. Nunca abre un archivo solo en la nube: abrirlo lo descargaría.
+func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
+	if px < 64 {
+		px = 64
+	}
+	if px > 512 {
+		px = 512
+	}
+	s.mu.Lock()
+	files, index := s.files, s.index
+	s.mu.Unlock()
+
+	results := make([]ThumbResult, len(paths))
+	if files == nil || index == nil {
+		for i, path := range paths {
+			results[i] = ThumbResult{Path: path, State: "error"}
+		}
+		return results
+	}
+	dir := photoThumbsDir()
+	photos.TrimThumbs(dir)
+
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				path := paths[i]
+				fileIndex, ok := index[strings.ToLower(path)]
+				if !ok {
+					results[i] = ThumbResult{Path: path, State: "error"}
+					continue
+				}
+				file := files[fileIndex]
+				if file.CloudOnly {
+					results[i] = ThumbResult{Path: path, State: "cloud"}
+					continue
+				}
+				thumb, err := photos.Thumb(file, px, dir)
+				if err != nil {
+					results[i] = ThumbResult{Path: path, State: "error"}
+					continue
+				}
+				results[i] = ThumbResult{
+					Path:  path,
+					State: "ok",
+					Data:  "data:image/png;base64," + base64.StdEncoding.EncodeToString(thumb),
+				}
+			}
+		}()
+	}
+	for i := range paths {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	return results
+}
+
+func photoThumbsDir() string {
+	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "el-buscador", "thumbs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return filepath.Join(os.TempDir(), "el-buscador-thumbs")
+	}
+	return dir
 }
 
 // buildPhotosReport decide qué fotos se ofrecen y cuánto se puede liberar. Toda
