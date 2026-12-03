@@ -2,7 +2,9 @@ import { createPortal } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { PhotosService } from "../bindings/el-buscador";
 import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, secondaryButton } from "./cleanup";
+import { SuggestedBadge } from "./duplicates";
 import { useI18n } from "./i18n";
+import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
 type Report = Awaited<ReturnType<typeof PhotosService.Report>>;
 type Group = NonNullable<Report["groups"]>[number];
@@ -10,6 +12,7 @@ type Copy = NonNullable<Group["photos"]>[number];
 type SearchStatus = Awaited<ReturnType<typeof PhotosService.Status>>;
 type CleanStatus = Awaited<ReturnType<typeof PhotosService.CleanStatus>>;
 type BinSpace = Awaited<ReturnType<typeof PhotosService.BinSpace>>;
+type Thumb = NonNullable<Awaited<ReturnType<typeof PhotosService.Thumbnails>>>[number];
 
 const POLL_MS = 250;
 const PAGE = 20;
@@ -31,6 +34,14 @@ function toDelete(group: Group, keep?: string[]): Copy[] {
 	return photosOf(group).filter((copy) => !copy.locked && !keep.includes(copy.path));
 }
 
+/** La foto que sugerimos conservar: la más grande suele ser la de mejor calidad.
+    Solo con ganadora clara; en empate de tamaño no se sugiere nada. */
+function suggestedPhoto(photos: Copy[]): string | undefined {
+	if (photos.length < 2) return undefined;
+	const sorted = [...photos].sort((a, b) => b.size - a.size);
+	return sorted[0].size > sorted[1].size ? sorted[0].path : undefined;
+}
+
 export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (paths: string[]) => void; onRescan: () => void }) {
 	const { onDialog, onCleaned, onRescan } = props;
 	const { t, format } = useI18n();	const [status, setStatus] = useState<SearchStatus | null>(null);
@@ -39,6 +50,7 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 	const [kept, setKept] = useState<Kept>({});
 	const [shown, setShown] = useState(PAGE);
 	const [confirming, setConfirming] = useState(false);
+	const [view, setView] = useStoredView<"grid" | "list">("photos", "grid");
 
 	const searching = status?.state === "searching";
 
@@ -98,11 +110,7 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 			)}
 			{searching && status && (
 				<div class="flex flex-col items-center gap-6 py-10 text-center" role="status">
-					<h2 class="text-lg font-semibold">{status.progress.phase === "compare" ? t.photosComparing : t.photosHashing}</h2>
-					<p class="text-gray-400">{t.photosProgress(format.number(status.progress.done), format.number(status.progress.total))}</p>
-					<p class="max-w-2xl truncate text-xs text-gray-500" dir="ltr" title={status.progress.current}>
-						{status.progress.current}
-					</p>
+					<SearchElapsed phase={status.progress.phase} done={status.progress.done} total={status.progress.total} current={status.progress.current} />
 					<button type="button" onClick={() => PhotosService.Cancel().catch(console.error)} class={secondaryButton}>
 						{t.cancel}
 					</button>
@@ -110,39 +118,54 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 			)}
 			{report && (
 				<>
-					<div class="flex flex-col gap-1" aria-live="polite">
-						{(report.groups ?? []).length === 0 ? (
-							<p class="py-6 text-gray-400">{report.canceled ? t.dupStopped : t.photosNone}</p>
-						) : (
-							<p class="text-sm font-medium">{t.photosFound(format.size(report.reclaimable), format.number((report.groups ?? []).length))}</p>
-						)}
-						{report.hashed > 0 && (
-							<p class="text-xs text-gray-400">
-								{t.photosSkippedNote(
-									format.number(report.skippedCloud),
-									format.number(report.skippedFormat),
-									format.number(report.unreadable + report.tooBig + report.skippedSize),
-								)}
-							</p>
-						)}
-					</div>
-					{groups.map((group) => (
-						<PhotoGroupRow
-							key={groupKey(group)}
-							group={group}
-							kept={kept[groupKey(group)]}
-							onKeep={(path) => setKept((current) => ({ ...current, [groupKey(group)]: [path] }))}
-							onRemoved={(paths) => {
-								onCleaned(paths);								setKept((current) => {
-									const next = { ...current };
-									for (const key of Object.keys(next)) {
-										next[key] = next[key].filter((kept) => !paths.includes(kept));
-									}
-									return next;
-								});
-							}}
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<p class="text-sm font-medium" aria-live="polite">
+							{(report.groups ?? []).length === 0
+								? report.canceled ? t.dupStopped : t.photosNone
+								: t.photosFound(format.size(report.reclaimable), format.number((report.groups ?? []).length))}
+						</p>
+						<Segmented
+							label={t.photosViewGrid}
+							value={view}
+							options={[
+								{ id: "grid", label: t.photosViewGrid, hint: t.photosIntroBody },
+								{ id: "list", label: t.photosViewList, hint: t.viewListHint },
+							]}
+							onChange={setView}
 						/>
-					))}
+					</div>
+					{(report.groups ?? []).length > 0 && report.hashed > 0 && (
+						<p class="text-xs text-gray-400">
+							{t.photosSkippedNote(
+								format.number(report.skippedCloud),
+								format.number(report.skippedFormat),
+								format.number(report.unreadable + report.tooBig + report.skippedSize),
+							)}
+						</p>
+					)}
+					{(report.groups ?? []).length === 0 ? (
+						<p class="py-6 text-gray-400">{report.canceled ? t.dupStopped : t.photosNone}</p>
+					) : (
+						groups.map((group) => (
+							<PhotoGroupRow
+								key={groupKey(group)}
+								group={group}
+								view={view}
+								kept={kept[groupKey(group)]}
+								onKeep={(path) => setKept((current) => ({ ...current, [groupKey(group)]: [path] }))}
+								onRemoved={(paths) => {
+									onCleaned(paths);
+									setKept((current) => {
+										const next = { ...current };
+										for (const key of Object.keys(next)) {
+											next[key] = next[key].filter((kept) => !paths.includes(kept));
+										}
+										return next;
+									});
+								}}
+							/>
+						))
+					)}
 					{(report.groups ?? []).length > shown && (
 						<button type="button" onClick={() => setShown(shown + PAGE)} class={secondaryButton}>
 							{t.dupShowMore(format.number((report.groups ?? []).length - shown))}
@@ -195,15 +218,134 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 	);
 }
 
+/** La búsqueda de fotos en curso, con su spinner y su reloj. */
+function SearchElapsed(props: { phase: string; done: number; total: number; current: string }) {
+	const { t, format } = useI18n();
+	const seconds = useElapsed();
+	return (
+		<div>
+			<Spinner class="mx-auto mb-4 block" />
+			<h2 class="text-lg font-semibold">{props.phase === "compare" ? t.photosComparing : t.photosHashing}</h2>
+			<p class="mt-2 text-gray-400">
+				{t.photosProgress(format.number(props.done), format.number(props.total))}
+				{seconds > 0 && ` · ${t.elapsed(elapsedText(seconds))}`}
+			</p>
+			<p class="mt-2 max-w-2xl truncate text-xs text-gray-500" dir="ltr" title={props.current}>
+				{props.current}
+			</p>
+		</div>
+	);
+}
+
 function PhotoGroupRow(props: {
 	group: Group;
+	view: "grid" | "list";
 	kept?: string[];
 	onKeep: (path: string) => void;
 	onRemoved: (paths: string[]) => void;
 }) {
+	const { group, view, kept, onKeep } = props;
+	if (view === "grid") return <ThumbGroup group={group} kept={kept} onKeep={onKeep} />;
+	return <ListGroup group={group} kept={kept} onKeep={onKeep} />;
+}
+
+/** El grupo en mosaico: miniaturas de verdad, con el radio de conservar sobre
+    cada foto. Las miniaturas se piden por grupo y quedan en caché de disco. */
+function ThumbGroup(props: { group: Group; kept?: string[]; onKeep: (path: string) => void }) {
 	const { group, kept, onKeep } = props;
 	const { t, format } = useI18n();
 	const photos = photosOf(group);
+	const suggestion = suggestedPhoto(photos);
+	const [thumbs, setThumbs] = useState<Record<string, Thumb>>({});
+
+	useEffect(() => {
+		let current = true;
+		PhotosService.Thumbnails(photos.map((photo) => photo.path), 256)
+			.then((results) => {
+				if (current && results) {
+					const next: Record<string, Thumb> = {};
+					for (const thumb of results) next[thumb.path] = thumb;
+					setThumbs(next);
+				}
+			})
+			.catch(console.error);
+		return () => {
+			current = false;
+		};
+	}, [group]);
+
+	return (
+		<section class="rounded-lg border border-gray-800 bg-gray-900/40 px-3 py-2">
+			<p class="px-1 pb-1 text-sm font-medium">{t.photosCopies(format.number(photos.length), format.size(group.size))}</p>
+			<div class="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2 px-1 pb-1">
+				{photos.map((copy) => {
+					const keptThis = kept?.includes(copy.path);
+					const thumb = thumbs[copy.path];
+					const suggested = !keptThis && suggestion === copy.path;
+					return (
+						<div key={copy.path} class={`rounded-lg border p-1 ${keptThis ? "border-emerald-400" : copy.locked ? "border-red-900/70" : "border-gray-800"}`}>
+							<label class="block cursor-pointer">
+								<input
+									type="radio"
+									class="sr-only"
+									checked={!!keptThis}
+									onChange={() => onKeep(copy.path)}
+									aria-label={t.dupKeepLegend(copy.path)}
+								/>
+								<div class="relative aspect-square overflow-hidden rounded bg-gray-950">
+									{!thumb && <div class="absolute inset-0 animate-pulse bg-gray-800" aria-hidden="true" />}
+									{thumb?.state === "ok" && thumb.data && (
+										<img src={thumb.data} alt={copy.path.slice(copy.path.lastIndexOf("\\") + 1)} class="h-full w-full object-cover" loading="lazy" />
+									)}
+									{thumb && thumb.state === "cloud" && <TileNote text={t.photosThumbCloud} mark="☁" />}
+									{thumb && thumb.state !== "ok" && thumb.state !== "cloud" && <TileNote text={t.photosThumbError} mark="!" />}
+									{suggested && (
+										<span class="absolute left-1 top-1 z-10">
+											<SuggestedBadge hint={t.photosSuggestedHint} />
+										</span>
+									)}
+									<div class="absolute right-1 top-1 z-10 rounded bg-gray-950/80">
+										<RevealButton path={copy.path} onReveal={(target) => PhotosService.Reveal(target)} />
+									</div>
+								</div>
+							</label>
+							<div class="mt-1 flex items-baseline justify-between gap-1">
+								<span class="min-w-0 flex-1 truncate text-xs text-gray-300" title={copy.path} dir="auto">
+									{copy.path.slice(copy.path.lastIndexOf("\\") + 1)}
+								</span>
+								<span class="shrink-0 text-xs tabular-nums text-gray-500">{format.size(copy.size)}</span>
+							</div>
+							{keptThis && <p class="text-xs text-emerald-300">{t.dupKeeping}</p>}
+							{!keptThis && !copy.locked && <p class="text-xs text-gray-500">{t.dupRemoving}</p>}
+							{copy.locked === "tracked" && <p class="text-xs text-red-300">{t.dupLockedGit}</p>}
+							{copy.locked === "keep" && <p class="text-xs text-red-300">{t.dupLockedKeep}</p>}
+							{copy.locked === "manual" && <p class="text-xs text-red-300">{t.dupLockedManual}</p>}
+							{copy.synced && copy.size > 0 && <p class="text-xs text-gray-500">{t.dupSynced}</p>}
+						</div>
+					);
+				})}
+			</div>
+		</section>
+	);
+}
+
+/** Tile sin imagen: la foto está solo en la nube o no se pudo leer. */
+function TileNote({ text, mark }: { text: string; mark: string }) {
+	return (
+		<div class="absolute inset-0 flex flex-col items-center justify-center gap-1 p-2 text-center" title={text}>
+			<span class="text-lg text-gray-500" aria-hidden="true">
+				{mark}
+			</span>
+			<span class="text-[10px] text-gray-400">{text}</span>
+		</div>
+	);
+}
+
+function ListGroup(props: { group: Group; kept?: string[]; onKeep: (path: string) => void }) {
+	const { group, kept, onKeep } = props;
+	const { t, format } = useI18n();
+	const photos = photosOf(group);
+	const suggestion = suggestedPhoto(photos);
 
 	return (
 		<section class="rounded-lg border border-gray-800 bg-gray-900/40 px-3 py-2">
@@ -233,6 +375,7 @@ function PhotoGroupRow(props: {
 								<p class="truncate text-xs text-gray-500" dir="ltr">
 									{copy.path}
 								</p>
+								{!keptThis && suggestion === copy.path && <p class="mt-0.5"><SuggestedBadge hint={t.photosSuggestedHint} /></p>}
 								{keptThis && <p class="text-xs text-emerald-300">{t.dupKeeping}</p>}
 								{!keptThis && !copy.locked && <p class="text-xs text-gray-500">{t.dupRemoving}</p>}
 								{copy.locked === "tracked" && <p class="text-xs text-red-300">{t.dupLockedGit}</p>}

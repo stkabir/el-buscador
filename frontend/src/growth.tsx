@@ -3,6 +3,7 @@ import { CleanupService, ScanService } from "../bindings/el-buscador";
 import { RevealButton } from "./cleanup";
 import { AdviceText, LevelChip, type Advice } from "./advice";
 import { useI18n } from "./i18n";
+import { GroupedEntries, ViewToggle, byFolder, useStoredView, type ViewMode } from "./views";
 
 type Report = Awaited<ReturnType<typeof ScanService.Changes>>;
 type Change = NonNullable<Report["changes"]>[number];
@@ -19,6 +20,7 @@ export function Growth() {
   const { t, format } = useI18n();
   const [report, setReport] = useState<Report | null>(null);
   const [failed, setFailed] = useState(false);
+  const [view, setView] = useStoredView<ViewMode>("growth", "list");
 
   useEffect(() => {
     let current = true;
@@ -49,17 +51,46 @@ export function Growth() {
     summary = t.growthSame(when);
   }
 
+  const changes = report.changes ?? [];
+  // El total del grupo es cuánto se movió: lo que subió, lo que se fue y lo
+  // que llegó. Es la carpeta a la que conviene entrar.
+  const moved = changes.map((change) => ({
+    name: change.name,
+    path: change.path,
+    size: change.kind === "gone" ? change.before : change.kind === "new" ? change.size : Math.abs(change.delta),
+  }));
+
   return (
     <div class="flex flex-col gap-3">
-      <p class="py-2 text-sm font-medium" aria-live="polite">
-        {summary}
-      </p>
+      <div class="flex flex-wrap items-center justify-between gap-2 py-2">
+        <p class="text-sm font-medium" aria-live="polite">
+          {summary}
+        </p>
+        <ViewToggle value={view} modes={["list", "folders"]} onChange={setView} />
+      </div>
       {report.moreCount > 0 && <p class="text-xs text-gray-400">{t.growthMore(format.number(report.moreCount))}</p>}
-      <ul class="divide-y divide-gray-800/70">
-        {(report.changes ?? []).map((change) => (
-          <ChangeRow key={change.path} change={change} advice={report.advice?.[change.path]} />
-        ))}
-      </ul>
+      {view === "list" ? (
+        <ul class="divide-y divide-gray-800/70">
+          {changes.map((change) => (
+            <ChangeRow key={change.path} change={change} advice={report.advice?.[change.path]} />
+          ))}
+        </ul>
+      ) : (
+        <GroupedEntries
+          groups={byFolder(moved)}
+          countLabel={t.countChanges}
+          collapsed
+          renderRows={(rows) => (
+            <ul class="divide-y divide-gray-800/70">
+              {rows.map((entry) => {
+                const change = changes.find((item) => item.path === entry.path);
+                if (!change) return null;
+                return <ChangeRow key={change.path} change={change} advice={report.advice?.[change.path]} />;
+              })}
+            </ul>
+          )}
+        />
+      )}
     </div>
   );
 }

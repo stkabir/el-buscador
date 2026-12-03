@@ -3,6 +3,7 @@ import { CleanupService, SearchService } from "../bindings/el-buscador";
 import { RevealButton, focusRing, primaryButton, secondaryButton } from "./cleanup";
 import { LevelChip, type Advice } from "./advice";
 import { useI18n } from "./i18n";
+import { GroupedEntries, ViewToggle, byFolder, byType, elapsedText, useElapsed, useStoredView, type ViewMode } from "./views";
 
 type NameResult = Awaited<ReturnType<typeof SearchService.Name>>;
 type NameEntry = NonNullable<NameResult["results"]>[number];
@@ -15,33 +16,37 @@ const NAME_LIMIT = 200;
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 
-export function Search({ onExplore }: { onExplore: (path: string) => void }) {
+export function Search({ onExplore, simple }: { onExplore: (path: string) => void; simple?: boolean }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"name" | "content">("name");
+  // En la vista simple no se ofrece buscar dentro del contenido: es una
+  // herramienta de programación. Solo queda buscar por nombre.
   const modes: { id: "name" | "content"; label: string }[] = [
     { id: "name", label: t.searchModeName },
-    { id: "content", label: t.searchModeContent },
+    ...(simple ? [] : [{ id: "content" as const, label: t.searchModeContent }]),
   ];
 
   return (
     <div class="flex h-full flex-col gap-4">
-      <div class="flex gap-1" role="tablist" aria-label={t.tabSearch}>
-        {modes.map(({ id, label }) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={mode === id}
-            onClick={() => setMode(id)}
-            class={`cursor-pointer rounded-lg px-4 py-1.5 text-sm ${focusRing} ${
-              mode === id ? "bg-gray-800 text-white" : "text-gray-400 hover:bg-gray-800/50"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {mode === "name" ? <NameFinder onExplore={onExplore} /> : <ContentFinder />}
+      {modes.length > 1 && (
+        <div class="flex gap-1" role="tablist" aria-label={t.tabSearch}>
+          {modes.map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              onClick={() => setMode(id)}
+              class={`cursor-pointer rounded-lg px-4 py-1.5 text-sm ${focusRing} ${
+                mode === id ? "bg-gray-800 text-white" : "text-gray-400 hover:bg-gray-800/50"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {mode === "name" || simple ? <NameFinder onExplore={onExplore} simple={simple} /> : <ContentFinder />}
     </div>
   );
 }
@@ -49,7 +54,7 @@ export function Search({ onExplore }: { onExplore: (path: string) => void }) {
 const sizeChips = [0, 100 * MB, GB];
 const extChips = ["", "iso", "zip", "mp4", "log", "txt"];
 
-function NameFinder({ onExplore }: { onExplore: (path: string) => void }) {
+function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; simple?: boolean }) {
   const { t, format } = useI18n();
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -57,6 +62,8 @@ function NameFinder({ onExplore }: { onExplore: (path: string) => void }) {
   const [ext, setExt] = useState("");
   const [result, setResult] = useState<NameResult | null>(null);
   const [failed, setFailed] = useState(false);
+  const [saved, setView] = useStoredView<ViewMode>("search", simple ? "types" : "list");
+  const view: ViewMode = ["list", "folders", "types"].includes(saved) ? saved : "list";
 
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(query.trim()), 250);
@@ -101,7 +108,10 @@ function NameFinder({ onExplore }: { onExplore: (path: string) => void }) {
         aria-label={t.searchNamePlaceholder}
         class={`w-full rounded-lg border border-gray-700 bg-gray-900 px-4 py-2.5 text-gray-100 placeholder:text-gray-500 ${focusRing}`}
       />
-      <p class="text-sm text-gray-400">{t.searchNameHint}</p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-sm text-gray-400">{t.searchNameHint}</p>
+        <ViewToggle value={view} modes={["list", "folders", "types"]} onChange={setView} />
+      </div>
 
       <details class="text-sm text-gray-300">
         <summary class="cursor-pointer select-none w-fit hover:text-white">{t.searchAdvanced}</summary>
@@ -131,11 +141,26 @@ function NameFinder({ onExplore }: { onExplore: (path: string) => void }) {
             </p>
           )}
           {result?.truncated && <p class="pb-2 text-sm text-amber-200">{t.searchMore}</p>}
-          <ul class="divide-y divide-gray-800/70">
-            {entries.map((entry) => (
-              <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} onExplore={onExplore} />
-            ))}
-          </ul>
+          {view === "list" ? (
+            <ul class="divide-y divide-gray-800/70">
+              {entries.map((entry) => (
+                <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} onExplore={onExplore} />
+              ))}
+            </ul>
+          ) : (
+            <GroupedEntries
+              groups={view === "folders" ? byFolder(entries) : byType(entries)}
+              countLabel={t.countItems}
+              collapsed={view === "folders"}
+              renderRows={(rows) => (
+                <ul class="divide-y divide-gray-800/70">
+                  {rows.map((entry) => (
+                    <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} onExplore={onExplore} />
+                  ))}
+                </ul>
+              )}
+            />
+          )}
         </div>
       )}
     </>
@@ -198,6 +223,7 @@ function ContentFinder() {
   const [status, setStatus] = useState<ContentStatus | null>(null);
   const [report, setReport] = useState<ContentReport | null>(null);
   const [failed, setFailed] = useState(false);
+  const seconds = useElapsed();
 
   async function refresh(next: ContentStatus) {
     if (next.state === "done") {
@@ -260,7 +286,10 @@ function ContentFinder() {
 
       {searching ? (
         <div class="flex flex-col gap-3 rounded-lg border border-gray-700 bg-gray-900 px-4 py-3" role="status">
-          <p class="text-sm font-medium">{t.searchProgress(format.number(progress?.files ?? 0), format.number(progress?.total ?? 0), format.size(progress?.bytes ?? 0))}</p>
+          <p class="text-sm font-medium">
+            {t.searchProgress(format.number(progress?.files ?? 0), format.number(progress?.total ?? 0), format.size(progress?.bytes ?? 0))}
+            {seconds > 0 && ` · ${t.elapsed(elapsedText(seconds))}`}
+          </p>
           <p class="min-w-0 truncate text-xs text-gray-500" dir="ltr" title={progress?.current}>
             {progress?.current}
           </p>
