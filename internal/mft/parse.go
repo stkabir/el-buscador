@@ -70,6 +70,7 @@ func parseRecord(buf []byte, index int64) (rec Record, inUse, isExtension bool, 
 			if !nonResident && nameLen == 0 {
 				rec.Attrs |= binary.LittleEndian.Uint32(buf[value+0x20:])
 				rec.Modified = int64(binary.LittleEndian.Uint64(buf[value+0x08:]))
+				rec.Accessed = int64(binary.LittleEndian.Uint64(buf[value+0x18:]))
 			}
 		case attrFileName:
 			if nonResident || nameLen != 0 {

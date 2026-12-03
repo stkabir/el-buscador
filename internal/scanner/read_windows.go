@@ -60,6 +60,9 @@ type rawEntry struct {
 	lastWrite int64
 	// modified es el FILETIME crudo: detecta cambios de menos de un segundo.
 	modified int64
+	// accessed es el último acceso en segundos Unix. En muchos discos Windows
+	// deja de actualizarlo, así que puede parecerse mucho a la modificación.
+	accessed int64
 }
 
 var dirBuffers = sync.Pool{New: func() any {
@@ -158,6 +161,7 @@ func readDir(path string, visit func(rawEntry)) error {
 					id:        info.fileID,
 					lastWrite: fileTimeToUnix(info.lastWriteTime),
 					modified:  info.lastWriteTime,
+					accessed:  fileTimeToUnix(info.lastAccessTime),
 				}
 				if info.fileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
 					entry.tag = info.eaSize

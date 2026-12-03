@@ -104,6 +104,7 @@ func Build(records []mft.Record, root string, tracker *Tracker, options Options)
 		parent.files = append(parent.files, fileEntry{
 			name: rec.Name, size: size, cloud: cloud, cloudOnly: cloudOnly,
 			modified: fileTimeToUnix(rec.Modified),
+			accessed: fileTimeToUnix(rec.Accessed),
 		})
 		parent.ownFiles++
 		parent.ownSize += size

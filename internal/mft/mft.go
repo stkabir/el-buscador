@@ -18,8 +18,10 @@ type Record struct {
 	// Size es el tamaño del contenido y Allocated lo que ocupa en disco.
 	Size      int64
 	Allocated int64
-	// Modified es el FILETIME de la última modificación.
+	// Modified y Accessed son los FILETIME de la última modificación y del
+	// último acceso. En muchos discos Windows deja de actualizar el acceso.
 	Modified int64
+	Accessed int64
 	IsDir    bool
 	// Names es cuántos nombres no-DOS tiene el registro: más de uno es hard link.
 	Names int

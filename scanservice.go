@@ -257,6 +257,29 @@ func (s *ScanService) Summary() (ScanReport, error) {
 	return ScanReport{Summary: summary, Advice: advice, Dev: s.report}, nil
 }
 
+// oldFilesLimit es el tope de la lista de archivos sin abrir: con más, la
+// lista deja de caber en la pantalla y no aporta nada.
+const oldFilesLimit = 200
+
+// OldFiles lista los archivos que no se abren desde hace days días, del más
+// pesado al más ligero. Los días vienen de una lista fija de la interfaz; se
+// acotan por si acaso.
+func (s *ScanService) OldFiles(days int64) (scanner.OldFiles, error) {
+	if days < 1 {
+		days = 1
+	}
+	if days > 3650 {
+		days = 3650
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.result == nil {
+		return scanner.OldFiles{}, errNoScan
+	}
+	cutoff := time.Now().Unix() - days*24*3600
+	return s.result.OldFiles(cutoff, oldFilesLimit), nil
+}
+
 // Listing devuelve el contenido de una carpeta del último escaneo.
 func (s *ScanService) Listing(path string) (FolderView, error) {
 	s.mu.Lock()

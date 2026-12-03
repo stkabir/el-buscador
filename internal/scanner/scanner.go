@@ -304,6 +304,9 @@ type FileSpec struct {
 	Size int64
 	Allocated int64
 	Modified int64
+	// Accessed es el último acceso en segundos Unix; 0 es sin dato. En muchos
+	// discos Windows deja de actualizarlo, así que puede parecerse a Modified.
+	Accessed int64
 	// CloudOnly marca lo que Windows reporta como solo en la nube: abrirlo lo
 	// descargaría, así que quien lea contenido debe saltarlo.
 	CloudOnly bool
@@ -320,6 +323,7 @@ func (r *Result) WalkFiles(visit func(FileSpec) bool) {
 				Size:      file.size + file.cloud,
 				Allocated: file.size,
 				Modified:  file.modified,
+				Accessed:  file.accessed,
 				CloudOnly: file.cloudOnly,
 			}) {
 				return false
@@ -452,6 +456,58 @@ func (r *Result) SearchName(filter NameFilter) NameMatch {
 	return match
 }
 
+// OldFiles es lo que quedó fuera de la vida: archivos cuyo último acceso es
+// anterior al corte, del más pesado al más ligero. Total cuenta todos los que
+// cumplen, incluso los que no caben en la lista.
+type OldFiles struct {
+	Results   []Entry `json:"results"`
+	Total     int64   `json:"total"`
+	Truncated bool    `json:"truncated"`
+}
+
+// OldFiles busca los archivos cuyo último acceso es anterior al corte, del más
+// pesado al más ligero. Solo archivos: para una carpeta, el acceso de su
+// contenido no dice si la abres. Con accessed en cero (sin dato) no se ofrece:
+// no se adivina. Como SearchName, solo lee el árbol armado.
+func (r *Result) OldFiles(cutoff int64, limit int) OldFiles {
+	if limit <= 0 {
+		limit = defaultNameLimit
+	}
+	match := OldFiles{}
+	best := make(entryHeap, 0, limit)
+
+	var walk func(*node)
+	walk = func(n *node) {
+		for _, child := range n.children {
+			walk(child)
+		}
+		for _, file := range n.files {
+			if file.accessed == 0 || file.accessed > cutoff {
+				continue
+			}
+			match.Total++
+			heap.Push(&best, Entry{
+				Name: file.name, Path: n.join(file.name),
+				Size: file.size, Cloud: file.cloud, Files: 1,
+			})
+			if len(best) > limit {
+				heap.Pop(&best)
+			}
+		}
+	}
+	walk(r.root)
+
+	match.Results = make([]Entry, len(best))
+	for i := len(best) - 1; i >= 0; i-- {
+		match.Results[i] = heap.Pop(&best).(Entry)
+	}
+	slices.SortFunc(match.Results, func(a, b Entry) int {
+		return compareDesc(a.Size+a.Cloud, b.Size+b.Cloud)
+	})
+	match.Truncated = match.Total > int64(len(match.Results))
+	return match
+}
+
 // asciiFold escribe en dst una copia de s con las mayúsculas ASCII en minúsculas,
 // sin distinguir acentos ni otros signos. Devuelve el búfer y si s quedó fuera del
 // ASCII: en ese caso el pliegue no es completo y quien compara debe decidir qué hacer.
@@ -540,6 +596,9 @@ type fileEntry struct {
 	cloudOnly bool
 	// modified es la última modificación en segundos Unix, como llave de caché.
 	modified int64
+	// accessed es el último acceso en segundos Unix; 0 es sin dato. En muchos
+	// discos Windows deja de actualizarlo, así que puede parecerse a modified.
+	accessed int64
 }
 
 type node struct {
@@ -786,7 +845,7 @@ func (w *walker) read(n *node) {
 				return
 			}
 			size, cloud := measure(e.attrs, e.endOfFile, e.allocated)
-			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud, cloudOnly: e.attrs&cloudOnlyAttrs != 0, modified: e.lastWrite})
+			files = append(files, fileEntry{name: e.name, size: size, cloud: cloud, cloudOnly: e.attrs&cloudOnlyAttrs != 0, modified: e.lastWrite, accessed: e.accessed})
 			n.ownFiles++
 			n.ownSize += size
 			n.ownCloud += cloud
