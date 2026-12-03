@@ -88,6 +88,15 @@ try {
 	await click("Ver lo que más pesa");
 	await waitFor("Encontramos", 60000);
 
+	// Vista simple: la tarjeta de rendimiento abre los ajustes sin lo cosmético.
+	await click("Simple");
+	await click("Ver los ajustes");
+	await sleep(300);
+	const simplePerf = await text();
+	assert(!simplePerf.includes("Desactivar las animaciones"), "en simple no se ofrecen los ajustes de apariencia");
+	assert(simplePerf.includes("limpiadores de RAM"), "los mitos se quedan en simple");
+	await click("Avanzada");
+
 	await click("Rendimiento");
 	await waitFor("Desactivar la transparencia");
 	await sleep(300);

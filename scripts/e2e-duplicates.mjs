@@ -102,6 +102,7 @@ try {
   await waitFor("libres de");
   await click("Ver lo que más pesa");
   await waitFor("Encontramos", 60000);
+  await click("Avanzada");
   assert(!(await text()).includes("Buscar archivos repetidos"), "la pestaña oculta no se ve en las demás");
   await click("Duplicados");
   await waitFor("Buscar archivos repetidos");

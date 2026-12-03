@@ -154,6 +154,7 @@ try {
 	await waitFor2(["libres de", "free of"], 60000);
 	await clickEither("Ver lo que más pesa", "See what's taking up space");
 	await waitFor2(["Encontramos", "We found"], 60000);
+	await clickEither("Avanzada", "Advanced");
 
 	await clickEither("Fotos similares", "Similar photos");
 	await waitFor2(["Buscar fotos parecidas", "Find similar photos"]);
@@ -166,6 +167,15 @@ try {
 	const groups = await text();
 	assert(/fotos parecidas|similar photos/i.test(groups), "encuentra el grupo de fotos parecidas");
 	assert(!groups.includes("distinta.png"), "la foto distinta no se mete al grupo");
+
+	// El mosaico trae miniaturas de verdad; la lista no.
+	const thumbs = await evaluate("document.querySelectorAll('img').length");
+	assert(thumbs >= 2, "el mosaico muestra miniaturas");
+	await clickEither("Lista", "List");
+	await sleep(300);
+	assert((await evaluate("document.querySelectorAll('img').length")) === 0, "la lista no usa miniaturas");
+	await clickEither("Mosaico", "Grid");
+	await sleep(300);
 
 	// Marca la conservación y pide confirmar; se cancela: nada se toca.
 	const radios = await evaluate(`(() => { const r = [...document.querySelectorAll('input[type=radio]')].filter(x => x.offsetParent !== null); if (!r.length) return false; r[r.length - 1].click(); return true; })()`);

@@ -76,6 +76,7 @@ try {
 	await waitFor("libres de");
 	await click("Ver lo que más pesa");
 	await waitFor("Encontramos", 60000);
+	await click("Avanzada");
 
 	// Sin escaneo anterior no hay pestaña de crecimiento.
 	assert(!(await text()).includes("Qué creció"), "sin escaneo anterior, la pestaña no existe");

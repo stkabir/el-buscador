@@ -98,6 +98,7 @@ try {
   await waitFor("libres de");
   await click("Ver lo que más pesa");
   await waitFor("Encontramos", 60000);
+  await click("Avanzada");
   await click("Basura dev");
   await waitFor("Proyectos");
   await sleep(300);

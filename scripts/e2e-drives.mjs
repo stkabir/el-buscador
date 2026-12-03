@@ -91,6 +91,7 @@ try {
   await waitFor("Encontramos");
   const header = await text();
   assert(!header.includes("Windows"), "los resultados son solo de ese disco");
+  await click("Avanzada");
   await click("Basura dev");
   await waitFor("node_modules");
   await sleep(200);

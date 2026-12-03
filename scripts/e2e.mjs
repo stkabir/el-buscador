@@ -62,8 +62,32 @@ try {
 
   const took = await waitFor("Encontramos", 180000);
   console.log(`Terminó en ${(took / 1000).toFixed(1)} s`);
+
+  // La vista simple arranca en las tarjetas de recuperación.
+  await click("Simple");
+  await sleep(300);
+  await shot("3-recuperar");
+  const recover = await text();
+  if (!recover.includes("Elige una tarjeta")) {
+    throw new Error(`La vista simple no muestra sus tarjetas. Pantalla: ${recover.slice(0, 300)}`);
+  }
+  console.log("Simple:", recover.split("\n").filter(Boolean).slice(1, 4).join(" | "));
+  await click("Avanzada");
+  await sleep(300);
   await shot("3-archivos");
   console.log("Encabezado:", (await text()).split("\n").slice(0, 4).join(" | "));
+
+  // La pestaña de archivos también tiene vista por tipo y por carpeta.
+  await click("Por tipo");
+  await sleep(300);
+  await shot("3b-tipos");
+  if (!(await text()).includes("Otros")) {
+    throw new Error("La vista por tipo no muestra sus categorías");
+  }
+  await click("Por carpeta");
+  await sleep(300);
+  await shot("3c-carpetas");
+  await click("Lista");
 
   await click("Carpetas");
   await sleep(300);

@@ -60,6 +60,12 @@ try {
     const ok = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].filter(x => x.offsetParent !== null && x.innerText.trim().startsWith(${JSON.stringify(label)})).pop(); if (!b) return false; b.click(); return true; })()`);
     if (!ok) throw new Error(`Sin botón: ${label}. Pantalla: ${(await text()).slice(0, 500)}`);
   };
+  // Las pestañas se clican con coincidencia exacta: las tarjetas de la vista
+  // simple comparten prefijo con ellas ("Buscar" y "Buscar fotos parecidas").
+  const clickExact = async (label) => {
+    const ok = await evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent !== null && x.innerText.trim() === ${JSON.stringify(label)}); if (!b) return false; b.click(); return true; })()`);
+    if (!ok) throw new Error(`Sin botón exacto: ${label}. Pantalla: ${(await text()).slice(0, 500)}`);
+  };
   const waitFor = async (needle, ms = 20000) => {
     const start = Date.now();
     while (Date.now() - start < ms) {
@@ -88,7 +94,15 @@ try {
   await click("Ver lo que más pesa");
   await waitFor("Encontramos", 60000);
 
-  await click("Buscar");
+  // En simple, Buscar solo busca por nombre; el contenido es de la vista avanzada.
+  // La vista queda guardada entre corridas, así que se fuerza simple primero.
+  await click("Simple");
+  await clickExact("Buscar");
+  await sleep(200);
+  assert(!(await text()).includes("Por contenido"), "en simple no se busca dentro del contenido");
+  await click("Avanzada");
+
+  await clickExact("Buscar");
   await waitFor("Por nombre");
   await sleep(200);
   await shot("s1-vacia");
@@ -114,7 +128,7 @@ try {
   await click("Ver en Explorar");
   await waitFor(join(root, "facturas"));
   assert((await text()).includes("factura-azul.txt"), "Explorar muestra el contenido de la carpeta");
-  await click("Buscar");
+  await clickExact("Buscar");
   await waitFor("Por nombre");
 
   // Contenido: el texto está enterrado más allá del primer bloque de 1 MB.
