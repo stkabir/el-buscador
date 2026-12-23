@@ -1,4 +1,4 @@
-# Publica una versión al subir una etiqueta como v1.2.3. Compila, prueba, firma y crea
+# Publica una versión al subir una etiqueta como v1.2.3 (pnpm release). Compila, prueba, firma y crea
 # el release. Las copias instaladas lo detectan al abrirse.
 name: Publicar
 
@@ -60,5 +60,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$EL_BUSCADOR_VERSION" --generate-notes --title "$EL_BUSCADOR_VERSION" \
+          # checkout baja la etiqueta sin su mensaje: se pide completa. Si se creó a
+          # mano y sin mensaje, GitHub genera las notas.
+          git fetch --force origin "refs/tags/$EL_BUSCADOR_VERSION:refs/tags/$EL_BUSCADOR_VERSION"
+          if [ "$(git cat-file -t "refs/tags/$EL_BUSCADOR_VERSION")" = tag ]; then
+            git for-each-ref --format='%(contents)' "refs/tags/$EL_BUSCADOR_VERSION" > "$RUNNER_TEMP/notes.md"
+            notes=(--notes-file "$RUNNER_TEMP/notes.md")
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$EL_BUSCADOR_VERSION" "${notes[@]}" --title "$EL_BUSCADOR_VERSION" \
             bin/el-buscador.exe bin/el-buscador.exe.sig bin/checksums.txt bin/el-buscador-*-installer.exe

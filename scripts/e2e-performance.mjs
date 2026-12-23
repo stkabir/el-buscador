@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [dir, exe] = process.argv.slice(2);
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const root = mkdtempSync(join(tmpdir(), "el-buscador-e2e-perf-"));
@@ -73,6 +73,14 @@ try {
 		}
 		throw new Error(`Timeout: ${needle}. Pantalla: ${(await text()).slice(0, 600)}`);
 	};
+	const pick = async (...ids) => {
+		// Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+		for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+			const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+			if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+			await sleep(80);
+		}
+	};
 	const shot = async (name) => {
 		const { result } = await send("Page.captureScreenshot", { format: "png" });
 		writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -84,18 +92,20 @@ try {
 
 	await send("Runtime.enable");
 	await send("Page.enable");
+	// Cambiar de ventana durante la prueba no cierra los menús abiertos.
+	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	await waitFor("libres de");
 	await click("Ver lo que más pesa");
 	await waitFor("Encontramos", 60000);
 
 	// Vista simple: la tarjeta de rendimiento abre los ajustes sin lo cosmético.
-	await click("Simple");
+	await pick("view", "view-simple");
 	await click("Ver los ajustes");
 	await sleep(300);
 	const simplePerf = await text();
 	assert(!simplePerf.includes("Desactivar las animaciones"), "en simple no se ofrecen los ajustes de apariencia");
 	assert(simplePerf.includes("limpiadores de RAM"), "los mitos se quedan en simple");
-	await click("Avanzada");
+	await pick("view", "view-advanced");
 
 	await click("Rendimiento");
 	await waitFor("Desactivar la transparencia");
@@ -141,12 +151,12 @@ try {
 	}
 
 	// Inglés.
-	await click("EN");
+	await pick("lang", "lang-en");
 	await waitFor("Performance");
 	await waitFor("Don't use RAM cleaners");
 	await sleep(200);
 	await shot("p4-ingles");
-	await click("ES");
+	await pick("lang", "lang-es");
 	await waitFor("Desactivar la transparencia");
 
 	assert(errors.length === 0, `sin errores de consola: ${errors}`);

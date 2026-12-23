@@ -2,6 +2,7 @@ import { hierarchy, treemap, type HierarchyRectangularNode } from "d3-hierarchy"
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { ScanService } from "../bindings/el-buscador";
 import { focusRing, secondaryButton } from "./cleanup";
+import { Breadcrumbs } from "./crumbs";
 import { useI18n } from "./i18n";
 
 type View = Awaited<ReturnType<typeof ScanService.Tree>>;
@@ -34,9 +35,9 @@ function toCell(node: TreeNode, otherLabel: string, removed: Set<string>): Cell 
 }
 
 /** Muestra de un vistazo qué ocupa más, y lleva a la carpeta al hacer clic. */
-export function DiskMap({ root, removed, onList }: { root: string; removed: Set<string>; onList: () => void }) {
+export function DiskMap(props: { root: string; path: string; onPath: (path: string) => void; removed: Set<string>; onList: () => void }) {
+  const { root, path, onPath, removed, onList } = props;
   const { t, format, lang } = useI18n();
-  const [path, setPath] = useState(root);
   const [view, setView] = useState<View | null>(null);
   const [failed, setFailed] = useState(false);
   const [box, setBox] = useState({ width: 0, height: 0 });
@@ -83,7 +84,14 @@ export function DiskMap({ root, removed, onList }: { root: string; removed: Set<
     return layout.descendants().filter((node) => node.depth > 0);
   }, [view, box, removed, t]);
 
-  if (failed) return <p class="py-6 text-red-300">{t.folderOpenFailed}</p>;
+  if (failed) {
+    return (
+      <>
+        <Breadcrumbs root={root} path={path} onPath={onPath} />
+        <p class="py-6 text-red-300">{t.folderOpenFailed}</p>
+      </>
+    );
+  }
   if (!view) return <p class="py-6 text-gray-400">{t.loading}</p>;
 
   const levelNames: Record<string, string> = { safe: t.levelSafe, review: t.levelReview, keep: t.levelKeep, none: t.levelNone };
@@ -124,7 +132,7 @@ export function DiskMap({ root, removed, onList }: { root: string; removed: Set<
             type="button"
             aria-label={describe(cell)}
             data-map-dir={cell.path}
-            onClick={() => setPath(cell.path)}
+            onClick={() => onPath(cell.path)}
             {...tip}
             class={`block w-full cursor-pointer truncate hover:brightness-125 ${focusRing}`}
             style={{ height: GROUP_HEADER, background: style.fill, color: style.ink }}
@@ -141,7 +149,7 @@ export function DiskMap({ root, removed, onList }: { root: string; removed: Set<
     };
     if (canOpen) {
       return (
-        <button key={cell.path} type="button" aria-label={describe(cell)} data-map-dir={cell.path} onClick={() => setPath(cell.path)} {...common}>
+        <button key={cell.path} type="button" aria-label={describe(cell)} data-map-dir={cell.path} onClick={() => onPath(cell.path)} {...common}>
           {label}
         </button>
       );
@@ -155,20 +163,7 @@ export function DiskMap({ root, removed, onList }: { root: string; removed: Set<
 
   return (
     <div class="flex h-full flex-col gap-2">
-      <div class="flex flex-wrap items-center gap-3 pt-2">
-        <button
-          type="button"
-          disabled={!view.parent}
-          onClick={() => setPath(view.parent)}
-          class="cursor-pointer rounded-md border border-gray-600 px-3 py-1 text-sm hover:bg-gray-800 focus-visible:outline-2 focus-visible:outline-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {t.up}
-        </button>
-        <p class="min-w-0 flex-1 truncate text-sm text-gray-300" title={view.node.path}>
-          {view.node.path}
-        </p>
-        <p class="shrink-0 text-sm text-gray-400">{format.size(view.node.size)}</p>
-      </div>
+      <Breadcrumbs root={root} path={path} onPath={onPath} size={format.size(view.node.size)} />
 
       <div ref={area} class="relative min-h-40 flex-1 overflow-hidden">
         {cells.map(renderCell)}

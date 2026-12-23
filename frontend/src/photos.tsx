@@ -1,9 +1,10 @@
-import { createPortal } from "preact/compat";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { PhotosService } from "../bindings/el-buscador";
 import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, secondaryButton } from "./cleanup";
 import { SuggestedBadge } from "./duplicates";
+import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { failToast } from "./toast";
 import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
 type Report = Awaited<ReturnType<typeof PhotosService.Report>>;
@@ -42,8 +43,8 @@ function suggestedPhoto(photos: Copy[]): string | undefined {
 	return sorted[0].size > sorted[1].size ? sorted[0].path : undefined;
 }
 
-export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (paths: string[]) => void; onRescan: () => void }) {
-	const { onDialog, onCleaned, onRescan } = props;
+export function Photos(props: { onCleaned: (paths: string[]) => void; onRescan: () => void }) {
+	const { onCleaned, onRescan } = props;
 	const { t, format } = useI18n();	const [status, setStatus] = useState<SearchStatus | null>(null);
 	const [report, setReport] = useState<Report | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -184,7 +185,6 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 									class={primaryButton}
 									onClick={() => {
 										setConfirming(true);
-										onDialog(true);
 									}}
 								>
 									{t.cleanSelected}
@@ -195,24 +195,19 @@ export function Photos(props: { onDialog: (open: boolean) => void; onCleaned: (p
 				</>
 			)}
 			{confirming && (
-				createPortal(
-					<CleanDialog
-						groups={report?.groups ?? []}
-						kept={kept}
-						onClose={async () => {
-							setConfirming(false);
-							onDialog(false);
-							setReport(await PhotosService.Report());
-						}}
-						onCleaned={onCleaned}
-						onRescan={() => {
-							setConfirming(false);
-							onDialog(false);
-							onRescan();
-						}}
-					/>,
-					document.body,
-				)
+				<CleanDialog
+					groups={report?.groups ?? []}
+					kept={kept}
+					onClose={async () => {
+						setConfirming(false);
+						setReport(await PhotosService.Report());
+					}}
+					onCleaned={onCleaned}
+					onRescan={() => {
+						setConfirming(false);
+						onRescan();
+					}}
+				/>
 			)}
 		</div>
 	);
@@ -435,14 +430,6 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onClose: () => void; 
 		onCleaned((status.outcomes ?? []).filter((o) => o.status === "done").map((o) => o.path));
 	}, [done]);
 
-	useEffect(() => {
-		function onKey(event: KeyboardEvent) {
-			if (event.key === "Escape" && !running) onClose();
-		}
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, [running]);
-
 	async function start() {
 		try {
 			await PhotosService.Clean(decided.map((item) => ({ keep: item.keep[0], delete: item.remove.map((copy) => copy.path) })));
@@ -457,11 +444,11 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onClose: () => void; 
 	if (status && done) {
 		body = <Finished status={status} onClose={onClose} onRescan={onRescan} />;
 	} else if (status) {
-		body = <Running status={status} onStop={() => PhotosService.CancelClean().catch(console.error)} />;
+		body = <Running status={status} onStop={() => PhotosService.CancelClean().catch(failToast(t.actionFailed))} />;
 	} else {
 		body = (
 			<>
-				<h2 id="photos-clean-title" class="text-xl font-semibold">
+				<h2 id={DIALOG_TITLE} class="text-xl font-semibold">
 					{t.confirmTitle(format.size(total))}
 				</h2>
 				<p class="mt-1 text-sm text-gray-300">{t.photosConfirmIntro}</p>
@@ -506,15 +493,9 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onClose: () => void; 
 		);
 	}
 
-	return createPortal(
-		<div
-			class="fixed inset-0 z-50 flex flex-col bg-gray-950/95 p-6"
-			role="dialog"
-			aria-modal="true"
-			aria-labelledby="photos-clean-title"
-		>
-			<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">{body}</div>
-		</div>,
-		document.body,
+	return (
+		<Dialog locked={running} onClose={onClose}>
+			{body}
+		</Dialog>
 	);
 }

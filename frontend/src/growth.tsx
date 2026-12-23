@@ -1,6 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { CleanupService, ScanService } from "../bindings/el-buscador";
 import { RevealButton } from "./cleanup";
+import { MenuRow } from "./menu";
+import { useRowMenu } from "./rows";
 import { AdviceText, LevelChip, type Advice } from "./advice";
 import { useI18n } from "./i18n";
 import { GroupedEntries, ViewToggle, byFolder, useStoredView, type ViewMode } from "./views";
@@ -99,6 +101,8 @@ function ChangeRow(props: { change: Change; advice: Advice | undefined }) {
   const { change } = props;
   const { t, format } = useI18n();
   const advice = props.advice;
+  const rowMenu = useRowMenu();
+  const gone = change.kind === "gone";
 
   const badges: Record<string, string> = {
     new: t.growthBadgeNew,
@@ -116,7 +120,7 @@ function ChangeRow(props: { change: Change; advice: Advice | undefined }) {
           : format.size(change.size);
 
   return (
-    <li class="flex items-start gap-2 px-2 py-2">
+    <MenuRow label={t.rowMenu(change.name)} entries={() => rowMenu({ path: change.path, size: change.size, advice, gone })}>
       <div class="min-w-0 flex-1">
         <div class="flex items-baseline gap-3">
           <span class={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${badgeStyle[change.kind]}`}>{badges[change.kind]}</span>
@@ -133,7 +137,7 @@ function ChangeRow(props: { change: Change; advice: Advice | undefined }) {
         {advice && <AdviceText advice={advice} />}
       </div>
       {advice && <LevelChip advice={advice} />}
-      <RevealButton path={change.path} onReveal={(target) => CleanupService.Reveal(target)} />
-    </li>
+      {!gone && <RevealButton path={change.path} onReveal={(target) => CleanupService.Reveal(target)} />}
+    </MenuRow>
   );
 }

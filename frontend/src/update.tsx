@@ -1,25 +1,31 @@
-import { useEffect, useState } from "preact/hooks";
+import { createContext } from "preact";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { UpdateService } from "../bindings/el-buscador";
 import { focusRing } from "./cleanup";
-import { useI18n } from "./i18n";
+import { useI18n, type Dictionary } from "./i18n";
+import type { MenuAction } from "./menu";
+import { failToast, showToast } from "./toast";
 
 type Status = Awaited<ReturnType<typeof UpdateService.Status>>;
 
 const POLL_MS = 500;
 
-/** Avisa si hay versión nueva. Nada se instala sin que el usuario lo pida. */
-export function UpdateBar() {
-  const { t, format } = useI18n();
+/** Lo que comparten la barra de aviso, la versión y el menú. */
+export function useUpdates(t: Dictionary) {
   const [status, setStatus] = useState<Status | null>(null);
   const [hidden, setHidden] = useState(false);
 
   useEffect(() => {
+    // La versión instalada se sabe al instante; revisar tarda lo que tarde la red.
     // Revisar no debe estorbar el arranque, y sin internet no pasa nada.
-    UpdateService.Check().then(setStatus).catch(console.error);
+    UpdateService.Status()
+      .then(setStatus)
+      .then(() => UpdateService.Check())
+      .then(setStatus)
+      .catch(console.error);
   }, []);
 
-  const installing = status?.state === "installing";
-  const active = status?.state === "available" || status?.state === "failed" || installing;
+  const active = status?.state === "available" || status?.state === "failed" || status?.state === "installing";
   useEffect(() => {
     if (!active) return;
     const timer = setInterval(() => {
@@ -28,18 +34,58 @@ export function UpdateBar() {
     return () => clearInterval(timer);
   }, [active]);
 
-  if (!status || !active || hidden) return null;
-
-  const percent = status.total > 0 ? Math.round((status.written / status.total) * 100) : 0;
+  async function check() {
+    try {
+      const next = await UpdateService.Check();
+      setStatus(next);
+      setHidden(false);
+      if (next.state !== "available") showToast(t.updateNone);
+    } catch (err) {
+      failToast(t.actionFailed)(err);
+    }
+  }
 
   async function install() {
     try {
       await UpdateService.Install();
       setStatus(await UpdateService.Status());
     } catch (err) {
-      console.error(err);
+      failToast(t.updateFailed)(err);
     }
   }
+
+  return { status, active, hidden, hide: () => setHidden(true), check, install };
+}
+
+export const Updates = createContext<ReturnType<typeof useUpdates> | null>(null);
+
+/** La opción del menú, con la versión instalada a la derecha. */
+export function useUpdateEntry(): MenuAction {
+  const { t } = useI18n();
+  const updates = useContext(Updates);
+  const status = updates?.status;
+  return {
+    id: "update",
+    label: t.updateCheck,
+    icon: "update",
+    value: status?.version === "dev" ? "dev" : status?.version,
+    // En desarrollo no hay contra qué comparar, y revisar no debe pisar una instalación.
+    disabled: !status || status.version === "dev" || status.state === "installing" || status.state === "checking",
+    action: () => void updates?.check(),
+  };
+}
+
+/** Avisa si hay versión nueva. Nada se instala sin que el usuario lo pida. */
+export function UpdateBar() {
+  const { t, format } = useI18n();
+  const updates = useContext(Updates);
+  if (!updates) return null;
+  const { status, active, hidden, hide, install } = updates;
+  const installing = status?.state === "installing";
+
+  if (!status || !active || hidden) return null;
+
+  const percent = status.total > 0 ? Math.round((status.written / status.total) * 100) : 0;
 
   const button = `shrink-0 cursor-pointer rounded-md border border-emerald-400/60 px-3 py-1 text-xs font-medium hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
 
@@ -66,7 +112,7 @@ export function UpdateBar() {
         </>
       )}
       {!installing && (
-        <button type="button" class={`shrink-0 cursor-pointer rounded px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-400/10 ${focusRing}`} onClick={() => setHidden(true)}>
+        <button type="button" class={`shrink-0 cursor-pointer rounded px-2 py-1 text-xs text-emerald-200 hover:bg-emerald-400/10 ${focusRing}`} onClick={hide}>
           {t.updateLater}
         </button>
       )}
@@ -77,12 +123,7 @@ export function UpdateBar() {
 /** Muestra la versión instalada, útil para reportar un problema. */
 export function VersionNote() {
   const { t } = useI18n();
-  const [version, setVersion] = useState("");
-  useEffect(() => {
-    UpdateService.Status()
-      .then((status) => setVersion(status.version))
-      .catch(console.error);
-  }, []);
+  const version = useContext(Updates)?.status?.version;
   if (!version) return null;
   return <p class="mt-2 text-xs text-gray-500">{version === "dev" ? t.versionDev : t.version(version)}</p>;
 }

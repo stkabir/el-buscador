@@ -1,8 +1,11 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { CleanupService, SearchService } from "../bindings/el-buscador";
 import { RevealButton, focusRing, primaryButton, secondaryButton } from "./cleanup";
 import { LevelChip, type Advice } from "./advice";
 import { useI18n } from "./i18n";
+import { MenuRow } from "./menu";
+import { useRowMenu } from "./rows";
+import { failToast } from "./toast";
 import { GroupedEntries, ViewToggle, byFolder, byType, elapsedText, useElapsed, useStoredView, type ViewMode } from "./views";
 
 type NameResult = Awaited<ReturnType<typeof SearchService.Name>>;
@@ -16,7 +19,8 @@ const NAME_LIMIT = 200;
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
 
-export function Search({ onExplore, simple }: { onExplore: (path: string) => void; simple?: boolean }) {
+/** focusKey cambia con cada Ctrl+F: pone el cursor en el cuadro de búsqueda. */
+export function Search({ simple, focusKey }: { simple?: boolean; focusKey: number }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<"name" | "content">("name");
   // En la vista simple no se ofrece buscar dentro del contenido: es una
@@ -46,17 +50,26 @@ export function Search({ onExplore, simple }: { onExplore: (path: string) => voi
           ))}
         </div>
       )}
-      {mode === "name" || simple ? <NameFinder onExplore={onExplore} simple={simple} /> : <ContentFinder />}
+      {mode === "name" || simple ? <NameFinder simple={simple} focusKey={focusKey} /> : <ContentFinder focusKey={focusKey} />}
     </div>
   );
+}
+
+function useFocusOn(key: number) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (key > 0) input.current?.focus();
+  }, [key]);
+  return input;
 }
 
 const sizeChips = [0, 100 * MB, GB];
 const extChips = ["", "iso", "zip", "mp4", "log", "txt"];
 
-function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; simple?: boolean }) {
+function NameFinder({ simple, focusKey }: { simple?: boolean; focusKey: number }) {
   const { t, format } = useI18n();
   const [query, setQuery] = useState("");
+  const input = useFocusOn(focusKey);
   const [debounced, setDebounced] = useState("");
   const [minSize, setMinSize] = useState(0);
   const [ext, setExt] = useState("");
@@ -97,10 +110,16 @@ function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; 
 
   const idle = debounced === "" && minSize === 0 && ext === "";
   const entries = result?.results ?? [];
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const active = [
+    ...(minSize > 0 ? [{ label: sizeLabels[sizeChips.indexOf(minSize)], clear: () => setMinSize(0) }] : []),
+    ...(ext ? [{ label: extLabels[extChips.indexOf(ext)], clear: () => setExt("") }] : []),
+  ];
 
   return (
     <>
       <input
+        ref={input}
         type="search"
         value={query}
         onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
@@ -113,8 +132,10 @@ function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; 
         <ViewToggle value={view} modes={["list", "folders", "types"]} onChange={setView} />
       </div>
 
-      <details class="text-sm text-gray-300">
-        <summary class="cursor-pointer select-none w-fit hover:text-white">{t.searchAdvanced}</summary>
+      <details class="text-sm text-gray-300" onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+        <summary class={`w-fit cursor-pointer rounded select-none hover:text-white ${focusRing}`}>
+          {active.length > 0 ? t.filtersActive(active.length) : t.searchAdvanced}
+        </summary>
         <div class="mt-2 flex flex-wrap gap-2" role="group" aria-label={t.searchAdvanced}>
           {sizeChips.map((value, index) => (
             <Chip key={value} active={minSize === value} onClick={() => setMinSize(value)}>
@@ -128,6 +149,25 @@ function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; 
           ))}
         </div>
       </details>
+      {!filtersOpen && active.length > 0 && (
+        <div class="-mt-1 flex flex-wrap gap-2">
+          {active.map((filter) => (
+            <button
+              key={filter.label}
+              type="button"
+              onClick={filter.clear}
+              aria-label={t.filterRemove(filter.label)}
+              title={t.filterRemove(filter.label)}
+              class={`flex cursor-pointer items-center gap-2 rounded-lg border border-emerald-400 px-3 py-1 text-sm text-white hover:bg-gray-800 ${focusRing}`}
+            >
+              {filter.label}
+              <span class="text-gray-400" aria-hidden="true">
+                ✕
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {failed && <p class="text-red-300">{t.dupFailed}</p>}
       {idle ? (
@@ -144,7 +184,7 @@ function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; 
           {view === "list" ? (
             <ul class="divide-y divide-gray-800/70">
               {entries.map((entry) => (
-                <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} onExplore={onExplore} />
+                <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} />
               ))}
             </ul>
           ) : (
@@ -155,7 +195,7 @@ function NameFinder({ onExplore, simple }: { onExplore: (path: string) => void; 
               renderRows={(rows) => (
                 <ul class="divide-y divide-gray-800/70">
                   {rows.map((entry) => (
-                    <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} onExplore={onExplore} />
+                    <NameRow key={entry.path} entry={entry} advice={result?.advice?.[entry.path]} />
                   ))}
                 </ul>
               )}
@@ -182,43 +222,36 @@ function Chip(props: { active: boolean; onClick: () => void; children: string })
   );
 }
 
-function NameRow(props: { entry: NameEntry; advice: Advice | undefined; onExplore: (path: string) => void }) {
-  const { entry, onExplore } = props;
+function NameRow(props: { entry: NameEntry; advice: Advice | undefined }) {
+  const { entry, advice } = props;
+  const rowMenu = useRowMenu();
   const { t, format } = useI18n();
   const size = entry.size + entry.cloud;
 
   return (
-    <li class="flex items-start gap-2 px-2 py-2">
+    <MenuRow label={t.rowMenu(entry.name)} entries={() => rowMenu({ path: entry.path, size: entry.size, isDir: entry.isDir, advice })}>
       <div class="min-w-0 flex-1">
         <div class="flex items-baseline gap-4">
           <span class="min-w-0 flex-1 truncate" title={entry.path}>
             {entry.isDir && <span class="sr-only">{t.folderPrefix}</span>}
             {entry.name}
           </span>
-          {props.advice && <LevelChip advice={props.advice} />}
+          {advice && <LevelChip advice={advice} />}
           <span class="shrink-0 font-medium tabular-nums">
             {entry.size === 0 && entry.cloud > 0 ? t.inCloud : format.size(size)}
           </span>
         </div>
         <p class="truncate text-xs text-gray-500">{entry.path}</p>
       </div>
-      <div class="flex shrink-0 items-start gap-1">
-        <button
-          type="button"
-          onClick={() => onExplore(entry.isDir ? entry.path : folderOf(entry.path))}
-          class={`shrink-0 cursor-pointer rounded border border-gray-700 px-2 py-0.5 text-xs text-gray-300 hover:bg-gray-800 ${focusRing}`}
-        >
-          {t.seeInExplore}
-        </button>
-        <RevealButton path={entry.path} onReveal={(target) => CleanupService.Reveal(target)} />
-      </div>
-    </li>
+      <RevealButton path={entry.path} onReveal={(target) => CleanupService.Reveal(target)} />
+    </MenuRow>
   );
 }
 
-function ContentFinder() {
+function ContentFinder({ focusKey }: { focusKey: number }) {
   const { t, format } = useI18n();
   const [query, setQuery] = useState("");
+  const input = useFocusOn(focusKey);
   const [anyFile, setAnyFile] = useState(false);
   const [status, setStatus] = useState<ContentStatus | null>(null);
   const [report, setReport] = useState<ContentReport | null>(null);
@@ -271,6 +304,7 @@ function ContentFinder() {
   return (
     <div class="flex min-h-0 flex-1 flex-col gap-3">
       <input
+        ref={input}
         type="search"
         value={query}
         onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
@@ -293,7 +327,7 @@ function ContentFinder() {
           <p class="min-w-0 truncate text-xs text-gray-500" dir="ltr" title={progress?.current}>
             {progress?.current}
           </p>
-          <button type="button" onClick={() => SearchService.CancelContent().catch(console.error)} class={secondaryButton}>
+          <button type="button" onClick={() => SearchService.CancelContent().catch(failToast(t.actionFailed))} class={secondaryButton}>
             {t.cancel}
           </button>
         </div>
@@ -334,43 +368,38 @@ function ContentFinder() {
 }
 
 function ContentRow(props: { match: ContentMatch; advice: Advice | undefined }) {
-  const { match } = props;
+  const { match, advice } = props;
   const { t, format } = useI18n();
+  const rowMenu = useRowMenu();
 
   return (
-    <li class="px-2 py-2">
-      <div class="flex items-baseline gap-4">
-        <span class="min-w-0 flex-1 truncate" title={match.path}>
-          {nameOf(match.path)}
-        </span>
-        {props.advice && <LevelChip advice={props.advice} />}
-        <span class="shrink-0 font-medium tabular-nums">{format.size(match.size)}</span>
-        <RevealButton path={match.path} onReveal={(target) => CleanupService.Reveal(target)} />
+    <MenuRow label={t.rowMenu(nameOf(match.path))} entries={() => rowMenu({ path: match.path, size: match.size, advice })}>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-baseline gap-4">
+          <span class="min-w-0 flex-1 truncate" title={match.path}>
+            {nameOf(match.path)}
+          </span>
+          {advice && <LevelChip advice={advice} />}
+          <span class="shrink-0 font-medium tabular-nums">{format.size(match.size)}</span>
+        </div>
+        <p class="truncate text-xs text-gray-500">{match.path}</p>
+        <p class="mt-0.5 text-xs text-gray-400">{t.searchHits(format.number(match.count), match.count)}</p>
+        <ul class="mt-1 flex flex-col gap-1">
+          {(match.hits ?? []).map((hit) => (
+            <li class="flex items-baseline gap-3 text-sm">
+              <span class="shrink-0 tabular-nums text-gray-500">{t.searchLine(hit.line)}</span>
+              <code class="min-w-0 flex-1 truncate text-emerald-200/90" dir="ltr" title={hit.preview}>
+                {hit.preview}
+              </code>
+            </li>
+          ))}
+        </ul>
       </div>
-      <p class="truncate text-xs text-gray-500">{match.path}</p>
-      <p class="mt-0.5 text-xs text-gray-400">{t.searchHits(format.number(match.count), match.count)}</p>
-      <ul class="mt-1 flex flex-col gap-1">
-        {(match.hits ?? []).map((hit) => (
-          <li class="flex items-baseline gap-3 text-sm">
-            <span class="shrink-0 tabular-nums text-gray-500">{t.searchLine(hit.line)}</span>
-            <code class="min-w-0 flex-1 truncate text-emerald-200/90" dir="ltr" title={hit.preview}>
-              {hit.preview}
-            </code>
-          </li>
-        ))}
-      </ul>
-    </li>
+      <RevealButton path={match.path} onReveal={(target) => CleanupService.Reveal(target)} />
+    </MenuRow>
   );
 }
 
 function nameOf(path: string) {
   return path.slice(path.lastIndexOf("\\") + 1);
-}
-
-function folderOf(path: string) {
-  const index = path.lastIndexOf("\\");
-  if (index <= 0) return path;
-  const folder = path.slice(0, index);
-  // La raíz del disco conserva su diagonal: "C:" solo no es una carpeta del índice.
-  return folder.endsWith(":") ? `${folder}\\` : folder;
 }

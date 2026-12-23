@@ -1,6 +1,6 @@
 # El Buscador: estado y pendientes
 
-Última actualización: 2026-12-03. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
+Última actualización: 2026-12-22. Este documento permite retomar el trabajo en una sesión nueva. Reglas de producto y comandos: `CLAUDE.md`.
 
 ## Estado actual
 
@@ -46,6 +46,7 @@ node scripts/e2e.mjs bin bin/e2e.exe     # solo lee; guarda capturas en bin/
 node scripts/e2e-cleanup.mjs bin bin/e2e.exe     # limpia un fixture temporal y lo restaura
 node scripts/e2e-duplicates.mjs bin bin/e2e.exe  # igual, con duplicados
 node scripts/e2e-search.mjs bin bin/e2e.exe      # igual, con búsqueda por nombre y contenido
+node scripts/e2e-menus.mjs bin bin/e2e.exe       # menús, diálogos, atajos, migas y filtros
 MSYS2_ARG_CONV_EXCL='*' node scripts/e2e-drives.mjs bin bin/e2e.exe  # selector de disco, con subst temporal
 node scripts/e2e-update.mjs bin                  # actualiza de 0.0.1 a 0.0.2 con servidor local
 ```
@@ -64,9 +65,23 @@ Revisión real de Liberar espacio, solo lectura: `EL_BUSCADOR_REAL_FREEUP='C:\ru
 
 Es lo único de esta tanda que no se ha ejecutado sobre un archivo real. Ver "Funciones agregadas para el primer tester". Después: fase 5.
 
+## Menús, navegación y diálogos (nuevo, 2026-12-22)
+
+Sin commit ni versión publicada todavía.
+
+- **Un solo menú** (`menu.tsx`): el ⋯ del encabezado (Vista, Idioma, Buscar actualización) y el de cada fila, que también sale con clic derecho (Abrir en el Explorador, Ver en Explorar, Copiar ruta, Seleccionar, Liberar espacio). Flechas, Inicio, Fin y Escape; al cerrar devuelve el foco. Las opciones de fila se arman en `rows.tsx` y salen solo si aplican.
+- **Un solo diálogo** (`dialog.tsx`): los de limpieza, duplicados, fotos y rendimiento atrapan el foco, lo devuelven y no se cierran con Escape durante una operación. Los textos y confirmaciones de borrado no cambiaron.
+- **Vista avanzada con barra lateral**: Entender, Limpiar y Sistema. «Qué creció» y «Basura dev» están siempre, con un mensaje si no hay datos.
+- **Migas de pan** (`crumbs.tsx`) compartidas por Mapa y Explorar: al pasar de uno a otro se conserva la carpeta.
+- **Atajos**: Ctrl+F abre Buscar, Ctrl+1 a 9 cambia de sección y Retroceso sube de carpeta. No actúan al escribir ni con un diálogo abierto.
+- **Filtros de Buscar**: el número de filtros activos y sus chips con ✕ se ven con el panel cerrado.
+- **«Volver a escanear»** (antes «Buscar de nuevo») pide confirmación solo si hay elementos seleccionados.
+- **Avisos** (`toast.tsx`) para «Ruta copiada» y para errores de acciones que antes solo iban a la consola.
+- **E2E**: `scripts/e2e-menus.mjs` cubre todo lo anterior. Con `EL_BUSCADOR_E2E_PORT` y `WEBVIEW2_USER_DATA_FOLDER` distintos, varias pruebas corren a la vez; más de dos arranques simultáneos pueden agotar la espera de WebView2.
+
 ## Vista simple y vista avanzada (nueva, 2026-12-02)
 
-La app tenía una capa experta completa (10 pestañas) pero le faltaba la capa simple *sobre* esa potencia. Ahora hay dos vistas, con interruptor en el encabezado de resultados y persistido en `localStorage` (`el-buscador-mode`; por defecto simple):
+La app tenía una capa experta completa (10 pestañas) pero le faltaba la capa simple *sobre* esa potencia. Ahora hay dos vistas, que se eligen en el menú ⋯ del encabezado (Vista) y con lo elegido persistido en `localStorage` (`el-buscador-mode`; por defecto simple):
 
 - **Simple** (pestañas: Recuperar espacio, Mapa, Buscar, Explorar): la pestaña **Recuperar espacio** muestra el número known ("Puedes liberar hasta X" = basura dev segura + duplicados + fotos, cada uno solo si ya es conocido) y tarjetas: **Cosas repetidas** (dos botones: archivos/fotos, siempre), **Basura de programas** (solo si hay hallazgos, con su tamaño), **Hacer tu PC más rápido** (a Rendimiento) y **Explorar tu disco** (a Mapa). Duplicados y Fotos similares ya no compiten como dos pestañas de nivel 1: son acciones de una misma tarjeta.
 - **Una tarjeta puede llevar a una vista experta sin atraparte**: la navegación en simple = lo esencial + la pestaña en la que ya se está (`visible = tabs.filter(mode avanzado || SIMPLE_TABS.includes(id) || id === tab)` en `main.tsx`).
@@ -75,7 +90,7 @@ La app tenía una capa experta completa (10 pestañas) pero le faltaba la capa s
   - El resultado de limpieza muestra **"Siguiente paso: vacía la papelera"** en su propia caja con el botón (el botón del pie se quitó para no duplicar). Vale para la limpieza guiada, Duplicados y Fotos.
   - **Insignia "Sugerida"** al conservar una copia: en Duplicados gana la copia en carpeta de uso diario (`personalHints`/`generatedHints` + puntaje en `duplicates.tsx`) y en Fotos la más grande; solo con ganador claro, nunca premarcada, con tooltip que lo explica.
   - **Tooltips**: cada pestaña tiene su `title` (`hint*` en `i18n.ts`) y los chips del semáforo explican qué significa Seguro/Revisar/No tocar (`LevelChip` en `advice.tsx`).
-- **E2E**: `e2e-performance.mjs` verifica que en simple no se ofrecen ajustes de apariencia y que los mitos se quedan; `e2e-search.mjs` que en simple no se busca por contenido; `e2e.mjs` arranca en las tarjetas y pasa a avanzada. Los scripts fuerzan el modo con `click("Simple")`/`click("Avanzada")` porque la vista queda guardada entre corridas. Las pestañas se clican con coincidencia exacta en `e2e-search.mjs`: las tarjetas comparten prefijo con las pestañas y el ayudante `click` toma el último botón visible.
+- **E2E**: `e2e-performance.mjs` verifica que en simple no se ofrecen ajustes de apariencia y que los mitos se quedan; `e2e-search.mjs` que en simple no se busca por contenido; `e2e.mjs` arranca en las tarjetas y pasa a avanzada. Los scripts fuerzan el modo con `pick("view", "view-simple")` o `"view-advanced"` porque la vista queda guardada entre corridas. Las pestañas se clican con coincidencia exacta en `e2e-search.mjs`: las tarjetas comparten prefijo con las pestañas y el ayudante `click` toma el último botón visible.
 
 Nota de entorno: existe una variable global `GOROOT=C:\laragon\bin\go\test` que rompe `wails3 build` ("package unsafe is not in std"). Quitarla de la sesión (`Remove-Item Env:GOROOT`) antes de compilar.
 
@@ -308,8 +323,10 @@ gh secret set EL_BUSCADOR_SIGNING_KEY < ~/.el-buscador/update-signing-key.txt
 **Cada versión:**
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+pnpm release 1.2.3 "Qué cambió en esta versión"
 ```
+
+Pide todo en commit y subido a `main`. Crea la etiqueta con las novedades, la sube y sigue el workflow.
 
 El workflow `.github/workflows/release.yml` compila, prueba, firma y crea el release con el `.exe`, su firma, los checksums y el instalador por usuario. Solo las etiquetas `vX.Y.Z` lo disparan.
 

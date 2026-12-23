@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [dir, exe] = process.argv.slice(2);
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const root = mkdtempSync(join(tmpdir(), "el-buscador-e2e-photos-"));
@@ -139,6 +139,14 @@ try {
 		}
 		throw new Error(`Timeout: ${needles.join("/")}. Pantalla: ${(await text()).slice(0, 600)}`);
 	};
+	const pick = async (...ids) => {
+		// Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+		for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+			const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+			if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+			await sleep(80);
+		}
+	};
 	const shot = async (name) => {
 		const { result } = await send("Page.captureScreenshot", { format: "png" });
 		writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -150,11 +158,13 @@ try {
 
 	await send("Runtime.enable");
 	await send("Page.enable");
+	// Cambiar de ventana durante la prueba no cierra los menús abiertos.
+	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	// El idioma quedó guardado de la corrida anterior: se espera en cualquiera.
 	await waitFor2(["libres de", "free of"], 60000);
 	await clickEither("Ver lo que más pesa", "See what's taking up space");
 	await waitFor2(["Encontramos", "We found"], 60000);
-	await clickEither("Avanzada", "Advanced");
+	await pick("view", "view-advanced");
 
 	await clickEither("Fotos similares", "Similar photos");
 	await waitFor2(["Buscar fotos parecidas", "Find similar photos"]);
@@ -190,12 +200,12 @@ try {
 	await sleep(300);
 	assert(!(await text()).includes("photos-clean-title"), "cancelar cierra el diálogo sin limpiar");
 
-	// Inglés: se cambia con el botón de idioma, que muestra el otro idioma.
-	await clickEither("EN", "ES");
+	// Inglés.
+	await pick("lang", "lang-en");
 	await waitFor2(["Kept", "Se conserva"], 10000);
 	await sleep(200);
 	await shot("ph4-ingles");
-	await clickEither("ES", "EN");
+	await pick("lang", "lang-es");
 
 	assert(errors.length === 0, `sin errores de consola: ${errors}`);
 	ws.close();

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [dir, exe] = process.argv.slice(2);
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MB = 1024 * 1024;
 
@@ -62,6 +62,14 @@ try {
 		}
 		throw new Error(`Timeout: ${needle}. Pantalla: ${(await text()).slice(0, 600)}`);
 	};
+	const pick = async (...ids) => {
+		// Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+		for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+			const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+			if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+			await sleep(80);
+		}
+	};
 	const shot = async (name) => {
 		const { result } = await send("Page.captureScreenshot", { format: "png" });
 		writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -73,13 +81,16 @@ try {
 
 	await send("Runtime.enable");
 	await send("Page.enable");
+	// Cambiar de ventana durante la prueba no cierra los menús abiertos.
+	await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 	await waitFor("libres de");
 	await click("Ver lo que más pesa");
 	await waitFor("Encontramos", 60000);
-	await click("Avanzada");
+	await pick("view", "view-advanced");
 
-	// Sin escaneo anterior no hay pestaña de crecimiento.
-	assert(!(await text()).includes("Qué creció"), "sin escaneo anterior, la pestaña no existe");
+	// Sin escaneo anterior, la sección lo explica en vez de comparar.
+	await click("Qué creció");
+	await waitFor("Vuelve a escanear para ver");
 
 	// Cambia el fixture: video.mp4 crece, retrato.jpg se va y llega grande.zip.
 	const append = (path, size) => {
@@ -90,7 +101,7 @@ try {
 	rmSync(join(root, "fotos", "retrato.jpg"));
 	const fresh = put("descargas/grande.zip", 4 * MB);
 
-	await click("Buscar de nuevo");
+	await click("Volver a escanear");
 	await waitFor("Encontramos", 60000);
 	await waitFor("Qué creció");
 	await sleep(400);
@@ -105,12 +116,12 @@ try {
 	assert(!growth.includes("index.js"), "lo que no cambió no aparece");
 
 	// Inglés.
-	await click("EN");
+	await pick("lang", "lang-en");
 	await waitFor("What grew");
 	await waitFor("Your disk grew", 20000);
 	await sleep(200);
 	await shot("g2-ingles");
-	await click("ES");
+	await pick("lang", "lang-es");
 	await waitFor("Qué creció");
 
 	assert(errors.length === 0, `sin errores de consola: ${errors}`);

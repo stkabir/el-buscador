@@ -1,8 +1,9 @@
-import { createPortal } from "preact/compat";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { DuplicateService } from "../bindings/el-buscador";
 import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, secondaryButton } from "./cleanup";
+import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { failToast } from "./toast";
 import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
 type Report = Awaited<ReturnType<typeof DuplicateService.Report>>;
@@ -60,8 +61,8 @@ function suggestedCopy(copies: Copy[]): string | undefined {
   return scored[0].score > scored[1].score ? scored[0].path : undefined;
 }
 
-export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned: (paths: string[]) => void; onRescan: () => void }) {
-  const { onDialog, onCleaned, onRescan } = props;
+export function Duplicates(props: { onCleaned: (paths: string[]) => void; onRescan: () => void }) {
+  const { onCleaned, onRescan } = props;
   const { t, format } = useI18n();
   const [status, setStatus] = useState<SearchStatus | null>(null);
   const [report, setReport] = useState<Report | null>(null);
@@ -339,7 +340,6 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
               class={primaryButton}
               onClick={() => {
                 setConfirming(true);
-                onDialog(true);
               }}
             >
               {t.cleanSelected}
@@ -348,35 +348,31 @@ export function Duplicates(props: { onDialog: (open: boolean) => void; onCleaned
         </div>
       )}
 
-      {confirming &&
-        createPortal(
-          <CleanDialog
-            groups={groups}
-            kept={kept}
-            onTrim={trimToRoom}
-            onClose={async () => {
-              setConfirming(false);
-              onDialog(false);
-              setReport(await DuplicateService.Report());
-            }}
-            onCleaned={(paths) => {
-              onCleaned(paths);
-              setKept((current) => {
-                const next = { ...current };
-                for (const group of groups) {
-                  if (copiesOf(group).some((copy) => paths.includes(copy.path))) delete next[group.hash];
-                }
-                return next;
-              });
-            }}
-            onRescan={() => {
-              setConfirming(false);
-              onDialog(false);
-              onRescan();
-            }}
-          />,
-          document.body,
-        )}
+      {confirming && (
+        <CleanDialog
+          groups={groups}
+          kept={kept}
+          onTrim={trimToRoom}
+          onClose={async () => {
+            setConfirming(false);
+            setReport(await DuplicateService.Report());
+          }}
+          onCleaned={(paths) => {
+            onCleaned(paths);
+            setKept((current) => {
+              const next = { ...current };
+              for (const group of groups) {
+                if (copiesOf(group).some((copy) => paths.includes(copy.path))) delete next[group.hash];
+              }
+              return next;
+            });
+          }}
+          onRescan={() => {
+            setConfirming(false);
+            onRescan();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -561,14 +557,6 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onTrim: (room: number
     onCleaned((status.outcomes ?? []).filter((o) => o.status === "done").map((o) => o.path));
   }, [done]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !running) onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [running]);
-
   async function start() {
     try {
       await DuplicateService.Clean(decided.map((item) => ({ keep: item.keep[0], delete: item.remove.map((copy) => copy.path) })));
@@ -583,11 +571,11 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onTrim: (room: number
   if (status && done) {
     body = <Finished status={status} onClose={onClose} onRescan={onRescan} />;
   } else if (status) {
-    body = <Running status={status} onStop={() => DuplicateService.CancelClean().catch(console.error)} />;
+    body = <Running status={status} onStop={() => DuplicateService.CancelClean().catch(failToast(t.actionFailed))} />;
   } else {
     body = (
       <>
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {t.confirmTitle(format.size(total))}
         </h2>
         <p class="mt-1 text-sm text-gray-300">{t.dupConfirmIntro}</p>
@@ -633,10 +621,8 @@ function CleanDialog(props: { groups: Group[]; kept: Kept; onTrim: (room: number
   }
 
   return (
-    <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/70 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="clean-title" class="flex max-h-full w-full max-w-3xl flex-col rounded-xl border border-gray-700 bg-gray-900 p-5">
-        {body}
-      </div>
-    </div>
+    <Dialog locked={running} onClose={onClose}>
+      {body}
+    </Dialog>
   );
 }

@@ -1,15 +1,20 @@
-import { createContext, render, type ComponentChildren } from "preact";
-import { useContext, useEffect, useMemo, useState } from "preact/hooks";
+import { render, type ComponentChildren } from "preact";
+import { useContext, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { CleanupService, DiskService, DuplicateService, PhotosService, ScanService } from "../bindings/el-buscador";
 import { AdviceText, LevelChip, type Advice, type AdviceMap } from "./advice";
-import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing, secondaryButton } from "./cleanup";
+import { CleanupDialog, FreeUpDialog, RevealButton as RevealIcon, focusRing, primaryButton, secondaryButton } from "./cleanup";
+import { Breadcrumbs, parentOf } from "./crumbs";
+import { DIALOG_TITLE, Dialog } from "./dialog";
 import { Duplicates } from "./duplicates";
 import { Growth } from "./growth";
 import { DiskMap } from "./map";
+import { MenuButton, MenuRow, type MenuEntry } from "./menu";
 import { Photos } from "./photos";
 import { Performance } from "./performance";
+import { Selection, canClean, useRowMenu } from "./rows";
 import { Search } from "./search";
-import { UpdateBar, VersionNote } from "./update";
+import { ToastHost, failToast } from "./toast";
+import { UpdateBar, Updates, VersionNote, useUpdateEntry, useUpdates } from "./update";
 import { dictionary, I18n, initialLang, makeFormat, saveLang, useI18n, type Lang } from "./i18n";
 import { GroupedEntries, Segmented, Spinner, ViewToggle, byFolder, byType, elapsedText, folderOf, useElapsed, useStoredView, type ViewMode } from "./views";
 import "./style.css";
@@ -42,15 +47,6 @@ function initialMode(): Mode {
   return "simple";
 }
 
-// Selection es lo marcado para limpiar. Se comparte entre todas las vistas de
-// resultados, y removed oculta lo que ya se fue a la papelera.
-const Selection = createContext({
-  selected: new Map<string, number>(),
-  removed: new Set<string>(),
-  toggle: (_path: string, _size: number) => {},
-  freeUp: (_path: string) => {},
-});
-
 function failedStatus(err: unknown): Status {
   return {
     state: "failed",
@@ -72,14 +68,15 @@ function App() {
       lang,
       t: dictionary(lang),
       format: makeFormat(lang),
-      toggle() {
-        const next = lang === "es" ? "en" : "es";
+      setLang(next: Lang) {
         saveLang(next);
         setLang(next);
       },
     }),
     [lang],
   );
+
+  const updates = useUpdates(i18n.t);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -132,6 +129,7 @@ function App() {
 
   return (
     <I18n.Provider value={i18n}>
+      <Updates.Provider value={updates}>
       <div class="flex h-full flex-col">
       <UpdateBar />
       <div class="min-h-0 flex-1">
@@ -144,23 +142,45 @@ function App() {
       )}
       </div>
       </div>
+      <ToastHost />
+      </Updates.Provider>
     </I18n.Provider>
   );
 }
 
-function LangToggle() {
-  const { t, toggle } = useI18n();
-  return (
-    <button
-      type="button"
-      onClick={toggle}
-      aria-label={t.switchLang}
-      title={t.switchLang}
-      class={`cursor-pointer rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800 ${focusRing}`}
-    >
-      {t.switchLangShort}
-    </button>
-  );
+/** El menú ⋯ del encabezado: vista, idioma y actualización, con lo elegido a la
+    vista. En la pantalla inicial no hay vistas entre las que elegir. */
+function SettingsMenu(props: { mode?: Mode; onMode?: (mode: Mode) => void }) {
+  const { t, lang, setLang } = useI18n();
+  const { mode, onMode } = props;
+  const update = useUpdateEntry();
+
+  function entries(): MenuEntry[] {
+    const list: MenuEntry[] = [];
+    if (mode && onMode) {
+      const names: Record<Mode, string> = { simple: t.modeSimple, advanced: t.modeAdvanced };
+      list.push({
+        id: "view",
+        label: t.modeLabel,
+        icon: "view",
+        value: names[mode],
+        options: (["simple", "advanced"] as const).map((id) => ({ id: `view-${id}`, label: names[id], checked: mode === id, action: () => onMode(id) })),
+      });
+    }
+    // Cada idioma se llama a sí mismo: se reconoce aunque la app esté en el otro.
+    const languages: Record<Lang, string> = { es: "Español", en: "English" };
+    list.push({
+      id: "lang",
+      label: t.language,
+      icon: "language",
+      value: languages[lang],
+      options: (["es", "en"] as const).map((id) => ({ id: `lang-${id}`, label: languages[id], checked: lang === id, action: () => setLang(id) })),
+    });
+    list.push("-", update);
+    return list;
+  }
+
+  return <MenuButton id="settings" label={t.settingsMenu} entries={entries} class="h-9 w-9 border border-gray-700" />;
 }
 
 function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: string) => void; usageFailed: boolean; status: Status | null; onStart: () => void }) {
@@ -178,7 +198,7 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
   return (
     <main class="relative flex h-full flex-col items-center justify-center gap-8 px-6 text-center">
       <div class="absolute top-4 right-4">
-        <LangToggle />
+        <SettingsMenu />
       </div>
 
       <svg viewBox="0 0 100 100" width="64" height="64" class="text-emerald-400" aria-label="El Buscador" role="img">
@@ -263,7 +283,7 @@ function Scanning({ status }: { status: Status }) {
       </p>
       <button
         type="button"
-        onClick={() => ScanService.Cancel().catch(console.error)}
+        onClick={() => ScanService.Cancel().catch(failToast(t.actionFailed))}
         class={`cursor-pointer rounded-lg border border-gray-600 px-5 py-2 text-gray-200 hover:bg-gray-800 ${focusRing}`}
       >
         {t.cancel}
@@ -280,10 +300,11 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const [selected, setSelected] = useState(new Map<string, number>());
   const [removed, setRemoved] = useState(new Set<string>());
   const [cleaning, setCleaning] = useState<string[] | null>(null);
-  const [dupDialog, setDupDialog] = useState(false);
-  const [photoDialog, setPhotoDialog] = useState(false);
   const [freeing, setFreeing] = useState<string | null>(null);
-  const [exploreTarget, setExploreTarget] = useState("");
+  const [confirmingRescan, setConfirmingRescan] = useState(false);
+  // La carpeta que se ve en Mapa y en Explorar: pasar de uno al otro no la pierde.
+  const [folder, setFolder] = useState(summary.root);
+  const [searchFocus, setSearchFocus] = useState(0);
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -302,7 +323,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
 
   // Un resultado de búsqueda abre su carpeta en Explorar.
   function openInExplorer(path: string) {
-    setExploreTarget(path);
+    setFolder(path);
     setTab("explore");
   }
 
@@ -316,6 +337,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
       selected,
       removed,
       freeUp: setFreeing,
+      explore: openInExplorer,
       toggle(path: string, size: number) {
         setSelected((current) => {
           const next = new Map(current);
@@ -340,45 +362,90 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const findings = summary.dev.findings ?? [];
   const used = usage ? usage.total - usage.free : 0;
   const uncounted = used - summary.size;
-  const [growthReady, setGrowthReady] = useState(false);
 
-  // La pestaña de crecimiento solo existe cuando ya hay dos escaneos que
-  // comparar: se pregunta al servicio y aparece cuando responde.
-  useEffect(() => {
-    let current = true;
-    ScanService.Changes()
-      .then((report) => {
-        if (current) setGrowthReady(!!report.available);
-      })
-      .catch(console.error);
-    return () => {
-      current = false;
-    };
-  }, [summary]);
-
-  // De lo más común a lo más nicho: entender el disco, ver lo pesado, limpiar
-  // lo repetido y ajustar el sistema. Los condicionales van al final para que,
-  // cuando aparezcan, no muevan a las pestañas que ya estaban.
   const tabs: { id: Tab; label: string; hint?: string }[] = [
     { id: "recover", label: t.tabRecover },
     { id: "map", label: t.tabMap, hint: t.hintMap },
     { id: "explore", label: t.tabExplore, hint: t.hintExplore },
     { id: "search", label: t.tabSearch, hint: t.hintSearch },
+    { id: "growth", label: t.tabGrowth, hint: t.hintGrowth },
     { id: "files", label: t.tabFiles, hint: t.hintFiles },
     { id: "dirs", label: t.tabFolders, hint: t.hintDirs },
     { id: "dups", label: t.tabDuplicates, hint: t.hintDups },
     { id: "photos", label: t.tabPhotos, hint: t.hintPhotos },
+    { id: "dev", label: t.tabDev, hint: t.hintDev },
     { id: "perf", label: t.tabPerf, hint: t.hintPerf },
-    ...(growthReady ? [{ id: "growth" as const, label: t.tabGrowth, hint: t.hintGrowth }] : []),
-    ...(findings.length > 0 ? [{ id: "dev" as const, label: t.tabDev, hint: t.hintDev }] : []),
   ];
   // En simple solo se ven lo esencial y la pestaña en la que ya se está:
   // una tarjeta puede llevar a una vista experta sin quedarte atrapado.
-  const visible = tabs.filter(({ id }) => mode === "advanced" || SIMPLE_TABS.includes(id) || id === tab);
+  const visible = tabs.filter(({ id }) => (mode === "advanced" ? id !== "recover" : SIMPLE_TABS.includes(id) || id === tab));
+  // La avanzada junta sus secciones por lo que se quiere hacer, en una barra lateral.
+  const groups: { label: string; ids: Tab[] }[] = [
+    { label: t.navUnderstand, ids: ["map", "explore", "search", "growth"] },
+    { label: t.navClean, ids: ["files", "dirs", "dups", "photos", "dev"] },
+    { label: t.navSystem, ids: ["perf"] },
+  ];
+
+  function requestRescan() {
+    if (selected.size > 0) setConfirmingRescan(true);
+    else onRescan();
+  }
+
+  // Ctrl+F busca, Ctrl+1…9 cambia de sección y Retroceso sube de carpeta. Con un
+  // diálogo o un menú abierto no hacen nada.
+  function onShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || event.shiftKey || document.querySelector("[role=dialog], [role=menu]")) return;
+    const target = event.target;
+    const typing = target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "radio");
+    if (event.ctrlKey && event.key.toLowerCase() === "f") {
+      setTab("search");
+      setSearchFocus((count) => count + 1);
+    } else if (typing) {
+      return;
+    } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+      const next = visible[Number(event.key) - 1];
+      if (!next) return;
+      setTab(next.id);
+    } else if (!event.ctrlKey && event.key === "Backspace" && (tab === "map" || tab === "explore")) {
+      const parent = parentOf(summary.root, folder);
+      if (parent) setFolder(parent);
+    } else return;
+    event.preventDefault();
+  }
+  const shortcut = useRef(onShortcut);
+  shortcut.current = onShortcut;
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => shortcut.current(event);
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
+
+  function renderTab(item: (typeof tabs)[number], side: boolean) {
+    const { id, label, hint } = item;
+    const current = tab === id;
+    const position = visible.indexOf(item) + 1;
+    const keys = position >= 1 && position <= 9 ? `Ctrl+${position}` : "";
+    const style = side
+      ? `flex min-h-8 w-full items-center rounded-md px-2 text-left ${current ? "bg-gray-800 font-medium text-white" : "text-gray-400 hover:bg-gray-800/50 hover:text-gray-200"}`
+      : `border-b-2 px-4 py-2 ${current ? "border-emerald-400 text-white" : "border-transparent text-gray-400 hover:text-gray-200"}`;
+    return (
+      <button
+        key={id}
+        type="button"
+        title={[hint, keys && `(${keys})`].filter(Boolean).join(" ")}
+        aria-keyshortcuts={keys ? keys.replace("Ctrl", "Control") : undefined}
+        aria-current={current ? "page" : undefined}
+        onClick={() => setTab(id)}
+        class={`shrink-0 cursor-pointer text-sm focus-visible:outline-2 focus-visible:outline-emerald-300 ${side ? "focus-visible:-outline-offset-2" : ""} ${style}`}
+      >
+        {label}
+      </button>
+    );
+  }
 
   return (
     <Selection.Provider value={selection}>
-    <main class="mx-auto flex h-full w-full max-w-[1600px] flex-col gap-4 px-6 py-5 xl:px-10" inert={cleaning !== null || dupDialog || photoDialog || freeing !== null}>
+    <main class="mx-auto flex h-full w-full max-w-[1600px] flex-col gap-4 px-6 py-5 xl:px-10">
       <header class="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 class="text-2xl font-semibold">{t.found(format.size(summary.size), format.number(summary.files))}</h1>
@@ -388,23 +455,14 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
           </p>
         </div>
         <div class="flex items-center gap-2">
-          <Segmented
-            label={t.modeLabel}
-            value={mode}
-            options={[
-              { id: "simple", label: t.modeSimple, hint: t.modeHint },
-              { id: "advanced", label: t.modeAdvanced, hint: t.modeHint },
-            ]}
-            onChange={switchMode}
-          />
-          <LangToggle />
           <button
             type="button"
-            onClick={onRescan}
+            onClick={requestRescan}
             class={`cursor-pointer rounded-lg border border-gray-600 px-4 py-2 text-sm text-gray-200 hover:bg-gray-800 ${focusRing}`}
           >
             {t.rescan}
           </button>
+          <SettingsMenu mode={mode} onMode={switchMode} />
         </div>
       </header>
 
@@ -416,24 +474,27 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         </p>
       )}
 
-      <nav class="flex gap-1 border-b border-gray-800" aria-label={t.viewsLabel}>
-        {visible.map(({ id, label, hint }) => (
-          <button
-            key={id}
-            type="button"
-            title={hint}
-            aria-current={tab === id ? "page" : undefined}
-            onClick={() => setTab(id)}
-            class={`cursor-pointer border-b-2 px-4 py-2 text-sm focus-visible:outline-2 focus-visible:outline-emerald-300 ${
-              tab === id ? "border-emerald-400 text-white" : "border-transparent text-gray-400 hover:text-gray-200"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      {mode === "simple" && (
+        <nav class="flex gap-1 border-b border-gray-800" aria-label={t.viewsLabel}>
+          {visible.map((item) => renderTab(item, false))}
+        </nav>
+      )}
 
-      <div class="relative min-h-0 flex-1 overflow-y-auto">
+      <div class="flex min-h-0 flex-1 gap-6">
+      {mode === "advanced" && (
+        <nav class="flex w-40 shrink-0 flex-col gap-3 overflow-y-auto" aria-label={t.viewsLabel}>
+          {groups.map((group) => (
+            <div key={group.label} role="group" aria-label={group.label} class="flex flex-col gap-0.5">
+              <p class="px-2 pb-0.5 text-xs font-medium text-gray-500" aria-hidden="true">
+                {group.label}
+              </p>
+              {visible.filter(({ id }) => group.ids.includes(id)).map((item) => renderTab(item, true))}
+            </div>
+          ))}
+        </nav>
+      )}
+      {/* El margen deja sitio al borde de foco, que el recorte del scroll cortaría. */}
+      <div class="relative -m-1 min-w-0 flex-1 overflow-y-auto p-1">
         {tab === "recover" && <Recover summary={summary} onOpen={setTab} />}
         {tab === "files" && <FilesTab summary={summary} advice={summary.advice} simple={mode === "simple"} />}
         {tab === "dirs" && (
@@ -441,17 +502,18 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         )}
         {tab === "growth" && <Growth />}
         {tab === "dev" && <DevTrash findings={findings} safeSize={summary.dev.safeSize} />}
-        {tab === "explore" && <Explorer root={summary.root} target={exploreTarget} />}
-        {tab === "map" && <DiskMap root={summary.root} removed={removed} onList={() => setTab("explore")} />}
-        {tab === "search" && <Search onExplore={openInExplorer} simple={mode === "simple"} />}
+        {tab === "explore" && <Explorer root={summary.root} path={folder} onPath={setFolder} />}
+        {tab === "map" && <DiskMap root={summary.root} path={folder} onPath={setFolder} removed={removed} onList={() => setTab("explore")} />}
+        {tab === "search" && <Search simple={mode === "simple"} focusKey={searchFocus} />}
         {tab === "perf" && <Performance onOpen={openTab} onExplore={openInExplorer} simple={mode === "simple"} />}
         {/* Sigue montada al cambiar de pestaña: una búsqueda larga y sus elecciones no se pierden. */}
         <div hidden={tab !== "dups"} class="h-full">
-          <Duplicates onDialog={setDupDialog} onCleaned={onCleaned} onRescan={onRescan} />
+          <Duplicates onCleaned={onCleaned} onRescan={onRescan} />
         </div>
         <div hidden={tab !== "photos"} class="h-full">
-          <Photos onDialog={setPhotoDialog} onCleaned={onCleaned} onRescan={onRescan} />
+          <Photos onCleaned={onCleaned} onRescan={onRescan} />
         </div>
+      </div>
       </div>
 
       {selected.size > 0 && (
@@ -479,8 +541,32 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     {cleaning && (
       <CleanupDialog paths={cleaning} onClose={() => setCleaning(null)} onCleaned={onCleaned} onRescan={onRescan} />
     )}
+    {confirmingRescan && <RescanDialog count={selected.size} onClose={() => setConfirmingRescan(false)} onRescan={onRescan} />}
     {freeing && <FreeUpDialog path={freeing} onClose={() => setFreeing(null)} onRescan={onRescan} />}
     </Selection.Provider>
+  );
+}
+
+/** Escanear de nuevo empieza de cero: avisa si hay una selección que se perdería. */
+function RescanDialog(props: { count: number; onClose: () => void; onRescan: () => void }) {
+  const { t, format } = useI18n();
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
+  return (
+    <Dialog onClose={props.onClose} class="max-w-md">
+      <h2 id={DIALOG_TITLE} class="text-lg font-semibold">
+        {t.rescanTitle}
+      </h2>
+      <p class="mt-2 text-sm text-gray-300">{t.rescanBody(format.number(props.count), props.count)}</p>
+      <div class="mt-5 flex justify-end gap-2">
+        <button ref={cancel} type="button" class={secondaryButton} onClick={props.onClose}>
+          {t.cancel}
+        </button>
+        <button type="button" class={primaryButton} onClick={props.onRescan}>
+          {t.rescan}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -702,10 +788,6 @@ function RecoverCard(props: { title: string; body: string; size?: number; action
   );
 }
 
-function canClean(advice: Advice | undefined) {
-  return !!advice && !advice.manual && (advice.level === "safe" || advice.level === "review");
-}
-
 /** Casilla de selección. Solo aparece en lo que la limpieza guiada ofrece. */
 function SelectBox({ path, name, size, advice }: { path: string; name: string; size: number; advice: Advice | undefined }) {
   const { t } = useI18n();
@@ -732,6 +814,8 @@ function DevTrash({ findings, safeSize }: { findings: Finding[]; safeSize: numbe
   const view = saved === "folders" ? "folders" : "list";
   const projects = findings.filter((finding) => finding.category === "project");
   const caches = findings.filter((finding) => finding.category === "cache");
+
+  if (findings.length === 0) return <p class="py-6 text-gray-400">{t.devEmpty}</p>;
 
   return (
     <>
@@ -795,6 +879,7 @@ function FindingFolders({ title, findings }: { title: string; findings: Finding[
 function FindingList({ title, findings }: { title: string; findings: Finding[] }) {
   const { t, format } = useI18n();
   const { removed } = useContext(Selection);
+  const rowMenu = useRowMenu();
   const visible = findings.filter((finding) => !removed.has(finding.path));
   if (visible.length === 0) return null;
   return (
@@ -802,7 +887,11 @@ function FindingList({ title, findings }: { title: string; findings: Finding[] }
       <h3 class="px-2 text-sm font-medium text-gray-300">{title}</h3>
       <ul class="divide-y divide-gray-800/70">
         {visible.map((finding) => (
-          <li key={finding.path} class="flex items-start gap-2 px-2 py-2">
+          <MenuRow
+            key={finding.path}
+            label={t.rowMenu(finding.path)}
+            entries={() => rowMenu({ path: finding.path, size: finding.size, isDir: true, advice: finding.advice })}
+          >
             <SelectBox path={finding.path} name={finding.path} size={finding.size} advice={finding.advice} />
             <div class="min-w-0 flex-1">
               <div class="flex items-baseline gap-4">
@@ -819,23 +908,17 @@ function FindingList({ title, findings }: { title: string; findings: Finding[] }
               )}
             </div>
             <RevealButton path={finding.path} />
-          </li>
+          </MenuRow>
         ))}
       </ul>
     </section>
   );
 }
 
-function Explorer({ root, target }: { root: string; target: string }) {
+function Explorer({ root, path, onPath }: { root: string; path: string; onPath: (path: string) => void }) {
   const { t, format } = useI18n();
-  const [path, setPath] = useState(root);
   const [folder, setFolder] = useState<Folder | null>(null);
   const [failed, setFailed] = useState(false);
-
-  // Un salto desde la búsqueda abre la carpeta pedida.
-  useEffect(() => {
-    if (target) setPath(target);
-  }, [target]);
 
   useEffect(() => {
     let current = true;
@@ -853,31 +936,25 @@ function Explorer({ root, target }: { root: string; target: string }) {
     };
   }, [path]);
 
-  if (failed) return <p class="py-6 text-red-300">{t.folderOpenFailed}</p>;
+  if (failed) {
+    return (
+      <>
+        <Breadcrumbs root={root} path={path} onPath={onPath} />
+        <p class="py-6 text-red-300">{t.folderOpenFailed}</p>
+      </>
+    );
+  }
   if (!folder) return <p class="py-6 text-gray-400">{t.loading}</p>;
 
   const entries = [...(folder.dirs ?? []), ...(folder.fileItems ?? [])].sort((a, b) => b.size - a.size);
 
   return (
     <>
-      <div class="flex items-center gap-3 py-2">
-        <button
-          type="button"
-          disabled={!folder.parent}
-          onClick={() => setPath(folder.parent)}
-          class="cursor-pointer rounded-md border border-gray-600 px-3 py-1 text-sm hover:bg-gray-800 focus-visible:outline-2 focus-visible:outline-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {t.up}
-        </button>
-        <p class="min-w-0 truncate text-sm text-gray-300" title={folder.path}>
-          {folder.path}
-        </p>
-        <p class="ml-auto shrink-0 text-sm text-gray-400">{format.size(folder.size)}</p>
-      </div>
+      <Breadcrumbs root={root} path={path} onPath={onPath} size={format.size(folder.size)} />
       {entries.length === 0 && folder.otherFiles === 0 ? (
         <p class="py-6 text-gray-400">{t.emptyFolder}</p>
       ) : (
-        <EntryList entries={entries} advice={folder.advice} scale={folder.size} onOpen={(entry) => setPath(entry.path)} />
+        <EntryList entries={entries} advice={folder.advice} scale={folder.size} onOpen={(entry) => onPath(entry.path)} />
       )}
       {folder.otherFiles > 0 && (
         <p class="py-3 text-sm text-gray-400">{t.otherFiles(format.number(folder.otherFiles), format.size(folder.otherSize))}</p>
@@ -895,7 +972,8 @@ function EntryList(props: {
 }) {
   const { entries, advice, showPath, scale, onOpen } = props;
   const { t, format } = useI18n();
-  const { removed, freeUp } = useContext(Selection);
+  const { removed } = useContext(Selection);
+  const rowMenu = useRowMenu();
   const largest = scale || Math.max(1, ...entries.map((entry) => entry.size));
 
   function entrySize(entry: Entry) {
@@ -927,7 +1005,12 @@ function EntryList(props: {
           </>
         );
         return (
-          <li key={entry.path} class="flex items-start gap-2 px-2 py-2">
+          <MenuRow
+            key={entry.path}
+            label={t.rowMenu(entry.name)}
+            freeUp={entryAdvice?.synced && entry.size > 0 ? entry.path : undefined}
+            entries={() => rowMenu({ path: entry.path, size: entry.size, isDir: entry.isDir, advice: entryAdvice, exploring: !!onOpen })}
+          >
             <SelectBox path={entry.path} name={entry.name} size={entry.size} advice={entryAdvice} />
             {entry.isDir && onOpen ? (
               <button
@@ -940,18 +1023,8 @@ function EntryList(props: {
             ) : (
               <div class="min-w-0 flex-1">{content}</div>
             )}
-            {entryAdvice?.synced && entry.size > 0 && (
-              <button
-                type="button"
-                data-free-up={entry.path}
-                onClick={() => freeUp(entry.path)}
-                class={`shrink-0 cursor-pointer rounded border border-gray-700 px-2 py-0.5 text-xs text-gray-300 hover:bg-gray-800 ${focusRing}`}
-              >
-                {t.freeUpAction}
-              </button>
-            )}
             <RevealButton path={entry.path} />
-          </li>
+          </MenuRow>
         );
       })}
     </ul>

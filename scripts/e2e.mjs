@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 const dir = process.argv[2];
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const app = spawn(process.argv[3], [], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -44,6 +44,14 @@ try {
     }
     throw new Error(`Timeout: ${needle}. Pantalla: ${(await text()).slice(0, 300)}`);
   };
+  const pick = async (...ids) => {
+    // Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+    for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+      const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+      if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+      await sleep(80);
+    }
+  };
   const shot = async (name) => {
     const { result } = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -51,6 +59,8 @@ try {
 
   await send("Runtime.enable");
   await send("Page.enable");
+  // Cambiar de ventana durante la prueba no cierra los menús abiertos.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await waitFor("libres de", 10000);
   await shot("1-inicio");
 
@@ -64,7 +74,7 @@ try {
   console.log(`Terminó en ${(took / 1000).toFixed(1)} s`);
 
   // La vista simple arranca en las tarjetas de recuperación.
-  await click("Simple");
+  await pick("view", "view-simple");
   await sleep(300);
   await shot("3-recuperar");
   const recover = await text();
@@ -72,7 +82,7 @@ try {
     throw new Error(`La vista simple no muestra sus tarjetas. Pantalla: ${recover.slice(0, 300)}`);
   }
   console.log("Simple:", recover.split("\n").filter(Boolean).slice(1, 4).join(" | "));
-  await click("Avanzada");
+  await pick("view", "view-advanced");
   await sleep(300);
   await shot("3-archivos");
   console.log("Encabezado:", (await text()).split("\n").slice(0, 4).join(" | "));
@@ -100,8 +110,9 @@ try {
   const before = await evaluate("document.querySelectorAll('[data-map-dir]').length");
   const entered = await evaluate("(() => { const b = document.querySelector('[data-map-dir]'); if (!b) return null; const p = b.dataset.mapDir; b.click(); return p; })()");
   if (!before || !entered) throw new Error("El mapa no dibujó carpetas");
-  await waitFor(entered, 3000);
-  await sleep(400);
+  await sleep(700);
+  const mapPath = await evaluate("document.querySelector('nav[data-path]').dataset.path");
+  if (mapPath !== entered) throw new Error(`El mapa quedó en ${mapPath}, no en ${entered}`);
   await shot("11-mapa-subcarpeta");
   console.log("Mapa:", before, "carpetas; entró a", entered);
   await click("Subir");
@@ -109,8 +120,10 @@ try {
 
   await click("Carpetas");
   await sleep(300);
-  const freeUp = await evaluate("(() => { const b = document.querySelector('[data-free-up]'); if (!b) return null; const p = b.dataset.freeUp; b.click(); return p; })()");
+  const freeUp = await evaluate("(() => { const row = document.querySelector('[data-free-up]'); if (!row) return null; row.querySelector('[aria-haspopup=menu]').click(); return row.dataset.freeUp; })()");
   if (freeUp) {
+    await sleep(100);
+    await click("Liberar espacio");
     await waitFor(freeUp === null ? "" : "Cerrar", 100).catch(() => {});
     const startPreview = Date.now();
     while (Date.now() - startPreview < 60000) {
@@ -134,10 +147,10 @@ try {
   await shot("8-basura-dev");
   console.log("Basura dev:", (await text()).split("\n").find((line) => line.includes("recuperar") || line.includes("Nada marcado")));
 
-  await click("EN");
+  await pick("lang", "lang-en");
   await waitFor("Tool caches", 3000);
   await shot("9-ingles");
-  await click("ES");
+  await pick("lang", "lang-es");
   await waitFor("Cachés de herramientas", 3000);
 
   await click("Explorar");
@@ -153,7 +166,7 @@ try {
   const backDisabled = await evaluate(`[...document.querySelectorAll('button')].find(x => x.innerText.trim() === 'Subir').disabled`);
   console.log("En raíz, Subir desactivado:", backDisabled);
 
-  await click("Buscar de nuevo");
+  await click("Volver a escanear");
   await waitFor("Cancelar", 5000);
   await click("Cancelar");
   await waitFor("Cancelaste", 5000);

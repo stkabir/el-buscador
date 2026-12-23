@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const dir = process.argv[2];
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const repo = "stkabir/el-buscador";
 const asset = "el-buscador.exe";

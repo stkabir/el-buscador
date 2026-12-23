@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [dir, exe] = process.argv.slice(2);
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MB = 1024 * 1024;
 const bytes = (fill, size = MB) => Buffer.alloc(size, fill);
@@ -82,6 +82,14 @@ try {
     }
     throw new Error(`Timeout: ${needle}. Pantalla: ${(await text()).slice(0, 600)}`);
   };
+  const pick = async (...ids) => {
+    // Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+    for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+      const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+      if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+      await sleep(80);
+    }
+  };
   const shot = async (name) => {
     const { result } = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -99,10 +107,12 @@ try {
 
   await send("Runtime.enable");
   await send("Page.enable");
+  // Cambiar de ventana durante la prueba no cierra los menús abiertos.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await waitFor("libres de");
   await click("Ver lo que más pesa");
   await waitFor("Encontramos", 60000);
-  await click("Avanzada");
+  await pick("view", "view-advanced");
   assert(!(await text()).includes("Buscar archivos repetidos"), "la pestaña oculta no se ve en las demás");
   await click("Duplicados");
   await waitFor("Buscar archivos repetidos");
@@ -193,10 +203,10 @@ try {
   assert(left.includes("en 3 grupos") && !left.includes(dropA1), "las copias enviadas salen de la lista y los grupos con copias siguen");
 
   // Inglés: comprobar textos en la pantalla principal de la función.
-  await click("EN");
+  await pick("lang", "lang-en");
   await waitFor("You can recover up to");
   await shot("d7-ingles");
-  await click("ES");
+  await pick("lang", "lang-es");
   await waitFor("Puedes recuperar hasta");
 
   assert(errors.length === 0, `sin errores de consola: ${errors}`);

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const [dir, exe] = process.argv.slice(2);
-const port = 9333;
+const port = Number(process.env.EL_BUSCADOR_E2E_PORT ?? 9333);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const letter = ["X", "Y", "W", "V", "U"].find((l) => !existsSync(`${l}:\\`));
@@ -67,6 +67,14 @@ try {
     }
     throw new Error(`Timeout: ${needle}. Pantalla: ${(await text()).slice(0, 500)}`);
   };
+  const pick = async (...ids) => {
+    // Abre el menú de ajustes y elige por id, igual en los dos idiomas.
+    for (const selector of ['[data-menu-open=settings]', ...ids.map((id) => `[data-menu-id="${id}"]`)]) {
+      const ok = await evaluate(`(() => { const b = document.querySelector(${JSON.stringify(selector)}); if (!b) return false; b.click(); return true; })()`);
+      if (!ok) throw new Error(`Sin opción de menú: ${selector}`);
+      await sleep(80);
+    }
+  };
   const shot = async (name) => {
     const { result } = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(`${dir}/${name}.png`, Buffer.from(result.data, "base64"));
@@ -78,6 +86,8 @@ try {
 
   await send("Runtime.enable");
   await send("Page.enable");
+  // Cambiar de ventana durante la prueba no cierra los menús abiertos.
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   await waitFor("Otro disco:");
   await sleep(200);
   await shot("e1-selector");
@@ -91,7 +101,7 @@ try {
   await waitFor("Encontramos");
   const header = await text();
   assert(!header.includes("Windows"), "los resultados son solo de ese disco");
-  await click("Avanzada");
+  await pick("view", "view-advanced");
   await click("Basura dev");
   await waitFor("node_modules");
   await sleep(200);

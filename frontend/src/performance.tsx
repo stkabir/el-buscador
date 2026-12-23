@@ -1,9 +1,10 @@
-import { createPortal } from "preact/compat";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { CleanupService, PerformanceService } from "../bindings/el-buscador";
 import { chipStyles } from "./advice";
 import { primaryButton, secondaryButton, focusRing } from "./cleanup";
+import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { failToast } from "./toast";
 
 type Report = Awaited<ReturnType<typeof PerformanceService.Recommendations>>;
 type Suggestion = NonNullable<Report["suggestions"]>[number];
@@ -137,7 +138,7 @@ function SuggestionRow(props: {
 			action = (
 				<button
 					type="button"
-					onClick={() => CleanupService.OpenRecycleBin().catch(console.error)}
+					onClick={() => CleanupService.OpenRecycleBin().catch(failToast(t.binFailed))}
 					class={`shrink-0 cursor-pointer rounded border border-gray-700 px-2 py-0.5 text-xs text-gray-300 hover:bg-gray-800 ${focusRing}`}
 				>
 					{t.openBin}
@@ -226,6 +227,8 @@ function Confirm(props: {
 }) {
 	const { t, lang } = useI18n();
 	const pending = props.pending;
+	const cancelRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => cancelRef.current?.focus(), []);
 	let title = "";
 	let body = "";
 	switch (pending.kind) {
@@ -251,25 +254,22 @@ function Confirm(props: {
 			break;
 	}
 	const actionLabel = pending.kind === "revert" ? t.perfUndo : pending.kind === "restore" ? t.perfRestore : t.perfApply;
-	return createPortal(
-		<div class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6" role="dialog" aria-modal="true">
-			<div class="w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-6">
-				<h2 class="text-lg font-semibold" dir="auto">
-					{title}
-				</h2>
-				<p class="mt-2 text-sm text-gray-300" dir="auto">
-					{body}
-				</p>
-				<div class="mt-5 flex justify-end gap-2">
-					<button type="button" onClick={props.onCancel} disabled={props.busy} class={secondaryButton}>
-						{t.cancel}
-					</button>
-					<button type="button" onClick={props.onConfirm} disabled={props.busy} class={primaryButton}>
-						{actionLabel}
-					</button>
-				</div>
+	return (
+		<Dialog locked={props.busy} onClose={props.onCancel} class="max-w-md">
+			<h2 id={DIALOG_TITLE} class="text-lg font-semibold" dir="auto">
+				{title}
+			</h2>
+			<p class="mt-2 text-sm text-gray-300" dir="auto">
+				{body}
+			</p>
+			<div class="mt-5 flex justify-end gap-2">
+				<button ref={cancelRef} type="button" onClick={props.onCancel} disabled={props.busy} class={secondaryButton}>
+					{t.cancel}
+				</button>
+				<button type="button" onClick={props.onConfirm} disabled={props.busy} class={primaryButton}>
+					{actionLabel}
+				</button>
 			</div>
-		</div>,
-		document.body,
+		</Dialog>
 	);
 }

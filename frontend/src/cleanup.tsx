@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { CleanupService } from "../bindings/el-buscador";
+import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { failToast } from "./toast";
 import { Spinner, elapsedText, useElapsed } from "./views";
 
 type Plan = Awaited<ReturnType<typeof CleanupService.Plan>>;
@@ -53,14 +55,6 @@ export function CleanupDialog(props: {
     onCleaned((status.outcomes ?? []).filter((o) => o.status === "done" && o.method === "trash").map((o) => o.path));
   }, [done]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !running) onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [running]);
-
   async function start(items: PlanItem[]) {
     try {
       await CleanupService.Start(
@@ -77,7 +71,7 @@ export function CleanupDialog(props: {
   if (failed) {
     body = (
       <>
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {t.planFailed}
         </h2>
         <div class="mt-4 flex justify-end">
@@ -88,28 +82,21 @@ export function CleanupDialog(props: {
   } else if (status && done) {
     body = <Finished status={status} onClose={onClose} onRescan={onRescan} />;
   } else if (status) {
-    body = <Running status={status} onStop={() => CleanupService.Cancel().catch(console.error)} />;
+    body = <Running status={status} onStop={() => CleanupService.Cancel().catch(failToast(t.actionFailed))} />;
   } else if (plan) {
     body = <Confirm plan={plan} onCancel={onClose} onConfirm={start} />;
   } else {
     body = (
-      <h2 id="clean-title" class="text-xl font-semibold text-gray-300">
+      <h2 id={DIALOG_TITLE} class="text-xl font-semibold text-gray-300">
         {t.planLoading}
       </h2>
     );
   }
 
   return (
-    <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/70 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="clean-title"
-        class="flex max-h-full w-full max-w-3xl flex-col rounded-xl border border-gray-700 bg-gray-900 p-5"
-      >
-        {body}
-      </div>
-    </div>
+    <Dialog locked={running} onClose={onClose}>
+      {body}
+    </Dialog>
   );
 }
 
@@ -137,7 +124,7 @@ function Confirm(props: { plan: Plan; onCancel: () => void; onConfirm: (items: P
 
   return (
     <>
-      <h2 id="clean-title" class="text-xl font-semibold">
+      <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
         {allowed.length > 0 ? t.confirmTitle(format.size(plan.total)) : t.confirmNothing}
       </h2>
       {allowed.length > 0 && <p class="mt-1 text-sm text-gray-300">{t.confirmIntro}</p>}
@@ -219,7 +206,7 @@ export function Running({ status, onStop }: { status: CleanStatus; onStop: () =>
     <>
       <div role="status">
         <Spinner class="mb-2" />
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {t.cleaningTitle(format.number(current), format.number(status.total))}
         </h2>
         <p class="mt-1 text-sm text-gray-400">
@@ -247,7 +234,7 @@ export function Finished(props: { status: CleanStatus; onClose: () => void; onRe
   return (
     <>
       <div role="status">
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {stopped ? t.stoppedTitle : t.doneTitle}
         </h2>
       </div>
@@ -261,7 +248,7 @@ export function Finished(props: { status: CleanStatus; onClose: () => void; onRe
           <p class="text-sm font-semibold text-emerald-200">{t.doneStep2Title}</p>
           <p class="mt-1 text-sm text-gray-300">{t.doneTrashed(format.size(status.trashed))}</p>
           <div class="mt-3">
-            <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(console.error)}>
+            <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(failToast(t.binFailed))}>
               {t.openBin}
             </button>
           </div>
@@ -315,8 +302,8 @@ export function RevealButton({ path, onReveal }: { path: string; onReveal: (path
       type="button"
       aria-label={`${t.reveal}: ${path}`}
       title={t.reveal}
-      onClick={() => onReveal(path).catch(console.error)}
-      class={`mt-0.5 shrink-0 cursor-pointer rounded p-1 text-gray-500 hover:bg-gray-800 hover:text-gray-200 ${focusRing}`}
+      onClick={() => onReveal(path).catch(failToast(t.revealFailed))}
+      class={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-500 hover:bg-gray-800 hover:text-gray-200 ${focusRing}`}
     >
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
@@ -337,7 +324,7 @@ export function BinOver({ total, room, onTrim }: { total: number; room: number; 
             {t.binTrim}
           </button>
         )}
-        <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(console.error)}>
+        <button type="button" class={secondaryButton} onClick={() => CleanupService.OpenRecycleBin().catch(failToast(t.binFailed))}>
           {t.openBin}
         </button>
       </div>
@@ -364,14 +351,6 @@ export function FreeUpDialog({ path, onClose, onRescan }: { path: string; onClos
       });
   }, []);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape" && !working) onClose();
-    }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [working]);
-
   async function confirm() {
     setWorking(true);
     try {
@@ -390,7 +369,7 @@ export function FreeUpDialog({ path, onClose, onRescan }: { path: string; onClos
     const stopped = !!result.code;
     body = (
       <>
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {stopped ? t.freeUpNothing : t.freeUpDone(format.number(result.files), format.size(result.requested))}
         </h2>
         <p class="mt-2 text-sm text-gray-300">{stopped ? (t.refusal[result.code] ?? t.refusal.failed) : t.freeUpDoneNote}</p>
@@ -411,7 +390,7 @@ export function FreeUpDialog({ path, onClose, onRescan }: { path: string; onClos
   } else if (preview) {
     body = (
       <>
-        <h2 id="clean-title" class="text-xl font-semibold">
+        <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
           {t.freeUpTitle(format.size(preview.requested))}
         </h2>
         <p class="mt-1 text-sm break-all text-gray-400">{path}</p>
@@ -428,18 +407,16 @@ export function FreeUpDialog({ path, onClose, onRescan }: { path: string; onClos
     );
   } else {
     body = (
-      <h2 id="clean-title" class="text-xl font-semibold text-gray-300">
+      <h2 id={DIALOG_TITLE} class="text-xl font-semibold text-gray-300">
         {t.planLoading}
       </h2>
     );
   }
 
   return (
-    <div class="fixed inset-0 z-10 flex items-center justify-center bg-black/70 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="clean-title" class="flex max-h-full w-full max-w-xl flex-col rounded-xl border border-gray-700 bg-gray-900 p-5">
-        {body}
-      </div>
-    </div>
+    <Dialog locked={working} onClose={onClose} class="max-w-xl">
+      {body}
+    </Dialog>
   );
 }
 
@@ -447,7 +424,7 @@ function Closing({ title, note, onClose }: { title: string; note?: string; onClo
   const { t } = useI18n();
   return (
     <>
-      <h2 id="clean-title" class="text-xl font-semibold">
+      <h2 id={DIALOG_TITLE} class="text-xl font-semibold">
         {title}
       </h2>
       {note && <p class="mt-2 text-sm text-gray-300">{note}</p>}
