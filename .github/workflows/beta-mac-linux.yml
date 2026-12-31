@@ -143,9 +143,13 @@ jobs:
           sudo apt-get install -y ./dist/el-buscador-linux.deb
           bash scripts/smoke-linux.sh captura.png "El Buscador" el-buscador
 
+      # Las bibliotecas de gráficos y letras que cualquier escritorio trae: los AppImage las dejan
+      # fuera a propósito, porque dependen del controlador gráfico.
       - name: Abrir el AppImage
         if: matrix.package == 'AppImage'
         run: |
+          sudo apt-get install -y libegl1 libgl1 libgles2 libgbm1 libdrm2 libfontconfig1 \
+            libfreetype6 libfribidi0 libharfbuzz0b libwayland-client0 libx11-xcb1 mesa-vulkan-drivers
           chmod +x dist/el-buscador-linux.AppImage
           bash scripts/smoke-linux.sh captura.png "El Buscador" dist/el-buscador-linux.AppImage
 

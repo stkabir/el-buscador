@@ -51,10 +51,17 @@ func selectMounts(entries []mountEntry) []string {
 		if entry.flags&unix.MNT_LOCAL == 0 || entry.flags&(unix.MNT_RDONLY|unix.MNT_DONTBROWSE) != 0 {
 			continue
 		}
+		if isSystemImage(entry.point) {
+			continue
+		}
 		points = append(points, entry.point)
 	}
 	return points
 }
+
+// isSystemImage reconoce las imágenes que macOS y Xcode montan en /Volumes para sus propias
+// piezas ("..._Cryptex", "..._Cryptex 1"). No son discos, y a veces no llevan ninguna marca.
+func isSystemImage(point string) bool { return strings.Contains(point, "_Cryptex") }
 
 // companions son los otros volúmenes que forman el mismo disco: en macOS, lo que ves en
 // "/" se reparte entre el sistema y los datos.

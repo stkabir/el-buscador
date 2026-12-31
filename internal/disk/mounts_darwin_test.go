@@ -18,6 +18,7 @@ func TestSelectMountsKeepsOnlyRealDisks(t *testing.T) {
 		{"/Volumes/Instalador", "hfs", local | unix.MNT_RDONLY},
 		{"/Volumes/red", "smbfs", 0},
 		{"/Volumes/oculto", "apfs", local | unix.MNT_DONTBROWSE},
+		{"/Volumes/Creedence11M6270.SECUREPKITRUSTSTOREASSETS_SECUREPKITRUSTSTORE_Cryptex 1", "apfs", local},
 	})
 	if want := []string{"/", "/Volumes/Respaldo"}; !slices.Equal(got, want) {
 		t.Fatalf("%q, quiero %q", got, want)
