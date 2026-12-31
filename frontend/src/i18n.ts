@@ -1,5 +1,6 @@
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
+import { system } from "./system";
 
 export type Lang = "es" | "en";
 
@@ -7,7 +8,7 @@ const es = {
   checkingDisk: "Revisando tu disco…",
   checkingProjects: "Revisando tus proyectos…",
   diskReadFailed: "No pudimos leer tu disco",
-  diskFree: (drive: string, free: string, total: string) => `Tu disco ${drive} tiene ${free} libres de ${total}`,
+  diskFree: (drive: string, free: string, total: string) => `Tu disco${drive && ` ${drive}`} tiene ${free} libres de ${total}`,
   spaceUsed: "Espacio usado",
   scanButton: "Ver lo que más pesa",
   version: (version: string) => `Versión ${version}`,
@@ -21,6 +22,7 @@ const es = {
   updateDownloading: (percent: string) => `Descargando la versión nueva: ${percent}%`,
   updateRestarting: "Instalando… la app se reiniciará sola.",
   otherDrives: "Otro disco:",
+  systemDrive: "Disco del sistema",
   adminHint: "Consejo: si abres la app como administrador, el escaneo tarda segundos en vez de medio minuto.",
   canceledNote: "Cancelaste la búsqueda. No se cambió nada.",
   failedNote: "No pudimos terminar la búsqueda. Inténtalo de nuevo.",
@@ -132,6 +134,7 @@ const es = {
   language: "Idioma",
   settingsMenu: "Más opciones",
   updateCheck: "Buscar actualización",
+  updatePage: "Ver versiones nuevas",
   updateNone: "No encontramos una versión nueva.",
   navUnderstand: "Entender",
   navClean: "Limpiar",
@@ -370,7 +373,7 @@ const en: Dictionary = {
   checkingDisk: "Checking your disk…",
   checkingProjects: "Checking your projects…",
   diskReadFailed: "We couldn't read your disk",
-  diskFree: (drive, free, total) => `Your ${drive} drive has ${free} free of ${total}`,
+  diskFree: (drive, free, total) => `Your ${drive ? `${drive} drive` : "disk"} has ${free} free of ${total}`,
   spaceUsed: "Space used",
   scanButton: "See what's taking up space",
   version: (version) => `Version ${version}`,
@@ -384,6 +387,7 @@ const en: Dictionary = {
   updateDownloading: (percent) => `Downloading the new version: ${percent}%`,
   updateRestarting: "Installing… the app will restart on its own.",
   otherDrives: "Another drive:",
+  systemDrive: "System disk",
   adminHint: "Tip: opening the app as administrator makes the scan take seconds instead of half a minute.",
   canceledNote: "You canceled the search. Nothing changed.",
   failedNote: "We couldn't finish the search. Please try again.",
@@ -495,6 +499,7 @@ const en: Dictionary = {
   language: "Language",
   settingsMenu: "More options",
   updateCheck: "Check for updates",
+  updatePage: "See new versions",
   updateNone: "We didn't find a new version.",
   navUnderstand: "Understand",
   navClean: "Clean up",
@@ -728,6 +733,74 @@ const en: Dictionary = {
   },
 };
 
+// Lo que cambia fuera de Windows: el nombre del administrador de archivos, los permisos y
+// lo que hace la papelera.
+const esUnix: Partial<Dictionary> = {
+  binOver: (total: string, room: string) => `Esto no cabe en tu papelera: son ${total} y le quedan ${room} libres.`,
+  toolMissing: (tool: string) => `No encontramos ${tool}, así que se manda a la papelera.`,
+  oldNothing: "Nada sin abrir en ese rango: o está todo en uso, o este disco no lleva la cuenta de los accesos.",
+  oldNote: "Es la fecha del último acceso según tu sistema. En muchos discos se actualiza poco, así que puede parecerse a la de modificación.",
+  refusal: { ...es.refusal, binRejected: "No se pudo mandar a la papelera de ese disco. No se tocó: nunca lo borramos de forma permanente." },
+};
+
+const enUnix: Partial<Dictionary> = {
+  binOver: (total, room) => `This doesn't fit in your Trash: it's ${total} and there's ${room} free.`,
+  toolMissing: (tool) => `We couldn't find ${tool}, so this goes to the Trash.`,
+  oldNothing: "Nothing unopened in that range: either it's all in use, or this disk doesn't track access times.",
+  oldNote: "It's the last access date as your system reports it. Many disks rarely update it, so it may look like the modification date.",
+  revealFailed: "We couldn't show it. It may no longer exist.",
+  binFailed: "We couldn't open the Trash.",
+  confirmIntro: "It goes to the Trash, so you can restore it. Check the list:",
+  methodCommand: "Cleaned with its official command, which skips the Trash:",
+  stopNote: "What already reached the Trash stays there, and you can restore it.",
+  doneTrashed: (size) => `In the Trash: ${size}. That space is freed when you empty it.`,
+  openBin: "Open Trash",
+  dupRemoving: "To Trash",
+  photosReviewConfirm: "I reviewed the list and want to send these photos to the Trash.",
+  dupReviewConfirm: "I reviewed the list and want to send these copies to the Trash.",
+  doneStep2Title: "Next step: empty the Trash",
+  refusal: {
+    ...en.refusal,
+    tooBig: "It's too big for the Trash. It wasn't touched: we never delete permanently.",
+    binFull: "It no longer fits in the Trash. It wasn't touched.",
+    binOff: "The Trash is turned off on this disk. It wasn't touched: we never delete permanently.",
+    binRejected: "It couldn't be sent to that disk's Trash. It wasn't touched: we never delete permanently.",
+  },
+};
+
+const variants: Record<string, Record<Lang, Partial<Dictionary>>> = {
+  darwin: {
+    es: {
+      ...esUnix,
+      reveal: "Mostrar en el Finder",
+      revealFailed: "No pudimos mostrarlo en el Finder. Puede que ya no exista.",
+      hintExplore: "Navega tus carpetas como en el Finder",
+      runAsAdmin: ". Para ver más, dale Acceso total al disco a El Buscador en Ajustes del Sistema > Privacidad y seguridad, y vuelve a abrir la app.",
+    },
+    en: {
+      ...enUnix,
+      reveal: "Show in Finder",
+      hintExplore: "Browse your folders like in Finder",
+      runAsAdmin: ". To see more, give El Buscador Full Disk Access in System Settings > Privacy & Security, then reopen the app.",
+    },
+  },
+  linux: {
+    es: {
+      ...esUnix,
+      reveal: "Mostrar en su carpeta",
+      revealFailed: "No pudimos mostrarlo en su carpeta. Puede que ya no exista.",
+      hintExplore: "Navega tus carpetas una por una",
+      runAsAdmin: ". Son del sistema o de otros usuarios, y es normal.",
+    },
+    en: {
+      ...enUnix,
+      reveal: "Show in its folder",
+      hintExplore: "Browse your folders one by one",
+      runAsAdmin: ". They belong to the system or other users, and that's normal.",
+    },
+  },
+};
+
 const dictionaries = { es, en };
 const locales: Record<Lang, string> = { es: "es-MX", en: "en-US" };
 const STORAGE_KEY = "el-buscador-lang";
@@ -782,7 +855,9 @@ export function makeFormat(lang: Lang) {
 export const I18n = createContext({ lang: "es" as Lang, t: es, format: makeFormat("es"), setLang: (_lang: Lang) => {} });
 
 export function dictionary(lang: Lang) {
-  return dictionaries[lang];
+  const base = dictionaries[lang];
+  const variant = variants[system.os]?.[lang];
+  return variant ? { ...base, ...variant } : base;
 }
 
 export function useI18n() {

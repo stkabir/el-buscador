@@ -4,6 +4,8 @@ import (
 	"embed"
 	"log"
 
+	"el-buscador/internal/paths"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -22,6 +24,8 @@ var (
 )
 
 func main() {
+	paths.ExtendPATH()
+	prepareWebView()
 	scan := &ScanService{}
 	cleanup := &CleanupService{scan: scan}
 	dups := &DuplicateService{scan: scan}
@@ -33,6 +37,7 @@ func main() {
 		Name:        "El Buscador",
 		Description: "Analizador de disco que explica qué puedes borrar",
 		Services: []application.Service{
+			application.NewService(&SystemService{}),
 			application.NewService(&DiskService{}),
 			application.NewService(scan),
 			application.NewService(cleanup),
@@ -48,6 +53,8 @@ func main() {
 		Windows: application.WindowsOptions{
 			AdditionalBrowserArgs: extraBrowserArgs,
 		},
+		// Solo hay una ventana: cerrarla cierra la app, igual que en los otros sistemas.
+		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
 	})
 
 	// Un fallo aquí solo apaga las actualizaciones: la app sigue sirviendo.

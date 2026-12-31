@@ -1,10 +1,7 @@
 package actions
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -19,15 +16,6 @@ const (
 	// Sin ajuste guardado se asume un 5% del disco, para errar del lado cauto.
 	defaultBinPercent = 5
 )
-
-// BinSpace describe la papelera de un disco. Room es lo que cabe sin que Windows
-// descarte, de forma permanente, lo más viejo que ya tiene.
-type BinSpace struct {
-	Capacity int64 `json:"capacity"`
-	Used     int64 `json:"used"`
-	Room     int64 `json:"room"`
-	Known    bool  `json:"known"`
-}
 
 // binSettings lee si la papelera está desactivada y su capacidad.
 func binSettings(path string) (off bool, capacity int64, err error) {
@@ -109,27 +97,4 @@ func binAllows(off bool, capacity, size int64) error {
 		return refuse(CodeTooBig)
 	}
 	return nil
-}
-
-// measure suma lo que hay en path sin seguir enlaces y sin abrir archivos.
-func measure(ctx context.Context, path string) (int64, error) {
-	var total int64
-	err := filepath.WalkDir(path, func(_ string, entry fs.DirEntry, err error) error {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return ctxErr
-		}
-		if err != nil {
-			return nil // lo ilegible no cambia la decisión: el veto sigue activo
-		}
-		if entry.Type().IsRegular() {
-			if info, err := entry.Info(); err == nil {
-				total += info.Size()
-			}
-		}
-		return nil
-	})
-	if errors.Is(err, context.Canceled) {
-		return 0, err
-	}
-	return total, nil
 }

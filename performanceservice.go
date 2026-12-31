@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"el-buscador/internal/disk"
+	"el-buscador/internal/paths"
 	"el-buscador/internal/perf"
 	"el-buscador/internal/rules"
 )
@@ -59,8 +59,8 @@ type PerformanceService struct {
 }
 
 func newPerformanceService(scan *ScanService, dups *DuplicateService) *PerformanceService {
-	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "el-buscador")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, ok := paths.AppData()
+	if !ok {
 		dir = os.TempDir()
 	}
 	return &PerformanceService{
@@ -73,6 +73,9 @@ func newPerformanceService(scan *ScanService, dups *DuplicateService) *Performan
 // Recommendations calcula las sugerencias: el orden va de lo básico a lo
 // avanzado, y cada una trae su semáforo.
 func (s *PerformanceService) Recommendations() (PerformanceReport, error) {
+	if !perf.Supported {
+		return PerformanceReport{}, perf.ErrUnsupported
+	}
 	summary, err := s.scan.Summary()
 	if err != nil {
 		return PerformanceReport{}, err
@@ -413,10 +416,7 @@ func (s *PerformanceService) SetStartup(name, scope, kind string, enabled bool) 
 
 // joinRoot une la raíz del escaneo con una ruta relativa, sin doble barra.
 func joinRoot(root, relative string) string {
-	if strings.HasSuffix(root, `\`) {
-		return root + relative
-	}
-	return root + `\` + relative
+	return paths.Join(root, relative)
 }
 
 // humanSize pinta tamaños para los consejos. Va sin formato de región porque los

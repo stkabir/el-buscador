@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"el-buscador/internal/paths"
 )
 
 type gitState int
@@ -82,8 +84,8 @@ func findRepoRoot(dir string) string {
 // confianza: core.fsmonitor en su configuración podría ejecutar programas.
 func runGit(ctx context.Context, root string, args ...string) *exec.Cmd {
 	full := append([]string{"-c", "core.fsmonitor=false", "-C", root}, args...)
-	cmd := exec.CommandContext(ctx, "git", full...)
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd := exec.CommandContext(ctx, gitProgram(), full...)
+	cmd.Env = append(paths.CommandEnv(), "GIT_OPTIONAL_LOCKS=0")
 	hideWindow(cmd)
 	return cmd
 }

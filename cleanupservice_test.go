@@ -14,8 +14,8 @@ import (
 	"el-buscador/internal/scanner"
 )
 
-// scannedService escanea una carpeta temporal. Está dentro de %LOCALAPPDATA%\Temp, así
-// que el catálogo real la marca como Seguro.
+// scannedService escanea una carpeta temporal, que el catálogo real ya conoce: en Windows
+// es Seguro, y en Mac y Linux es Revisar.
 func scannedService(t *testing.T, root string, findings ...devtrash.Finding) *CleanupService {
 	t.Helper()
 	result, err := scanner.Scan(context.Background(), root, nil)
@@ -112,7 +112,7 @@ func TestPlanPrefersCommandAndAdmitsMissingTool(t *testing.T) {
 	root := fixture(t, "con/a.bin", "sin/a.bin")
 	with, without := filepath.Join(root, "con"), filepath.Join(root, "sin")
 	service := scannedService(t, root,
-		cacheFinding(with, "cmd", "/c", "echo hola"),
+		cacheFinding(with, echoCommand...),
 		cacheFinding(without, "el-buscador-no-existe", "limpia"),
 	)
 
@@ -121,7 +121,7 @@ func TestPlanPrefersCommandAndAdmitsMissingTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, second := plan.Items[0], plan.Items[1]
-	if first.Method != actions.MethodCommand || first.Command != "cmd /c echo hola" {
+	if first.Method != actions.MethodCommand || first.Command != strings.Join(echoCommand, " ") {
 		t.Fatalf("con herramienta: %+v", first)
 	}
 	if second.Method != actions.MethodTrash || second.MissingTool != "el-buscador-no-existe" {
@@ -132,7 +132,7 @@ func TestPlanPrefersCommandAndAdmitsMissingTool(t *testing.T) {
 func TestStartRunsOnlyTheScannedCommand(t *testing.T) {
 	root := fixture(t, "cache/a.bin", "otra/a.bin")
 	cache, other := filepath.Join(root, "cache"), filepath.Join(root, "otra")
-	service := scannedService(t, root, cacheFinding(cache, "cmd", "/c", "echo hola"))
+	service := scannedService(t, root, cacheFinding(cache, echoCommand...))
 
 	// Pedir un comando para algo sin comando no debe caer en borrarlo.
 	err := service.Start([]CleanRequest{
@@ -215,7 +215,7 @@ func TestPlanReportsBinAndStartRefusesOverflow(t *testing.T) {
 	if plan.Bin.Room != 0 || plan.TrashTotal != plan.Items[0].Size {
 		t.Fatalf("%+v", plan)
 	}
-	if err := service.Start([]CleanRequest{{Path: path, Method: actions.MethodTrash}}); err != nil {
+	if err := service.Start([]CleanRequest{{Path: path, Method: actions.MethodTrash, ConfirmedReview: true}}); err != nil {
 		t.Fatal(err)
 	}
 	status := waitDone(t, service)
@@ -230,7 +230,7 @@ func TestPlanReportsBinAndStartRefusesOverflow(t *testing.T) {
 func TestPlanCommandDoesNotCountForBin(t *testing.T) {
 	root := fixture(t, "cache/a.bin")
 	cache := filepath.Join(root, "cache")
-	plan, err := scannedService(t, root, cacheFinding(cache, "cmd", "/c", "echo hola")).Plan([]string{cache})
+	plan, err := scannedService(t, root, cacheFinding(cache, echoCommand...)).Plan([]string{cache})
 	if err != nil {
 		t.Fatal(err)
 	}

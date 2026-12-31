@@ -7,6 +7,8 @@ import (
 	"os"
 	"slices"
 	"strings"
+
+	"el-buscador/internal/paths"
 )
 
 // Method es cómo se limpia un elemento.
@@ -170,19 +172,14 @@ func codeFor(err error) Code {
 
 // CollapseNested quita las rutas que ya están dentro de otra de la lista, para no
 // contar dos veces ni intentar borrar algo que ya se fue con su carpeta.
-func CollapseNested(paths []string) []string {
-	sorted := slices.Clone(paths)
-	slices.SortFunc(sorted, func(a, b string) int {
-		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
-	})
-	sorted = slices.CompactFunc(sorted, strings.EqualFold)
+func CollapseNested(list []string) []string {
+	sorted := slices.Clone(list)
+	slices.SortFunc(sorted, func(a, b string) int { return strings.Compare(paths.Key(a), paths.Key(b)) })
+	sorted = slices.CompactFunc(sorted, paths.Same)
 
 	keep := make([]string, 0, len(sorted))
 	for _, path := range sorted {
-		lower := strings.ToLower(path)
-		if !slices.ContainsFunc(keep, func(parent string) bool {
-			return strings.HasPrefix(lower, strings.ToLower(parent)+`\`)
-		}) {
+		if !slices.ContainsFunc(keep, func(parent string) bool { return paths.Inside(path, parent) }) {
 			keep = append(keep, path)
 		}
 	}

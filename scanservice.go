@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"el-buscador/internal/devtrash"
 	"el-buscador/internal/disk"
 	"el-buscador/internal/mft"
+	"el-buscador/internal/paths"
 	"el-buscador/internal/perf"
 	"el-buscador/internal/photos"
 	"el-buscador/internal/rules"
@@ -138,7 +138,7 @@ func (s *ScanService) Start(drive string) error {
 
 	go func() {
 		defer cancel()
-		root := usage.Drive + `\`
+		root := disk.Root(usage.Drive)
 		if scanRootOverride != "" {
 			root = scanRootOverride
 		}
@@ -189,28 +189,6 @@ func scanResult(ctx context.Context, drive, root string, tracker *scanner.Tracke
 		swap(tracker)
 	}
 	return scanner.ScanWith(ctx, root, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
-}
-
-// scanFromMft lee la MFT del disco y arma el árbol con ella. Marca las fases
-// para que la interfaz muestre qué está pasando: la lectura del índice trae su
-// porcentaje real (se sabe cuánto mide la tabla), y el armado del árbol se
-// anuncia aparte porque es lo que tarda después de leer.
-func scanFromMft(ctx context.Context, drive string, tracker *scanner.Tracker) (*scanner.Result, error) {
-	path := drive + `\`
-	tracker.SetCurrent(path)
-	tracker.SetPhase(scanner.PhaseIndex)
-	records, err := mft.Read(ctx, drive, func(rec mft.Record) {
-		tracker.Count(rec.IsDir, rec.Allocated)
-	}, func(read, total int64) {
-		tracker.SetBytes(read, total)
-	})
-	if err != nil {
-		return nil, err
-	}
-	tracker.SetPhase(scanner.PhaseBuild)
-	result := scanner.Build(records, path, tracker, scanner.Options{SkipCandidates: devtrash.SkipForDuplicates})
-	tracker.SetPhase("")
-	return result, nil
 }
 
 func (s *ScanService) setState(state string) {
@@ -553,7 +531,7 @@ func (s *ScanService) Changes() GrowthReport {
 		report.PreviousAt = previousAt.Unix()
 		beforeSizes := make(map[string]int64, before.Summary().Files)
 		before.WalkFiles(func(spec scanner.FileSpec) bool {
-			beforeSizes[strings.ToLower(spec.Path)] = spec.Allocated
+			beforeSizes[paths.Key(spec.Path)] = spec.Allocated
 			return true
 		})
 
@@ -567,7 +545,7 @@ func (s *ScanService) Changes() GrowthReport {
 			}
 		}
 		current.WalkFiles(func(spec scanner.FileSpec) bool {
-			key := strings.ToLower(spec.Path)
+			key := paths.Key(spec.Path)
 			old, ok := beforeSizes[key]
 			if !ok {
 				if spec.Allocated >= growthMinimum {

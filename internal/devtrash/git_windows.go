@@ -22,6 +22,8 @@ func isCloudOnly(path string) bool {
 	return err != nil || attrs&cloudOnlyAttrs != 0
 }
 
+func gitProgram() string { return "git" }
+
 // hideWindow evita que aparezca una consola por cada llamada a git.
 func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}

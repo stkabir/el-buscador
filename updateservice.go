@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,10 @@ const (
 
 // version la fija el build de cada release. "dev" apaga las actualizaciones.
 var version = "dev"
+
+// selfUpdates indica si la app se actualiza sola. Los paquetes de Mac y Linux todavía no:
+// se descargan a mano de la página de versiones.
+const selfUpdates = runtime.GOOS == "windows"
 
 // Estas variables solo cambian en builds de prueba (ver e2e.go).
 var (
@@ -141,7 +146,7 @@ func updatePublicKey() ([]byte, error) {
 // setupUpdater deja listo el updater. Sin esto, la app simplemente no se actualiza: un
 // fallo aquí nunca debe impedir usarla.
 func setupUpdater(app *application.App) (bool, error) {
-	if version == "dev" {
+	if version == "dev" || !selfUpdates {
 		return false, nil
 	}
 	key, err := updatePublicKey()

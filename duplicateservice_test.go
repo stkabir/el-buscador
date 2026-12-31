@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"el-buscador/internal/actions"
 	"el-buscador/internal/devtrash"
+	"el-buscador/internal/paths"
 	"el-buscador/internal/rules"
 	"el-buscador/internal/scanner"
 )
@@ -146,14 +146,14 @@ func TestReclaimableAlwaysLeavesOneCopy(t *testing.T) {
 func testReport() DuplicateReport {
 	return DuplicateReport{Groups: []DuplicateGroup{
 		{Hash: "uno", Size: 10, ContentSize: 10, Copies: []DuplicateCopy{
-			{Path: `C:\a\1.bin`}, {Path: `C:\b\1.bin`}, {Path: `C:\c\1.bin`, Locked: lockTracked},
+			{Path: at(`C:\a\1.bin`)}, {Path: at(`C:\b\1.bin`)}, {Path: at(`C:\c\1.bin`), Locked: lockTracked},
 		}},
-		{Hash: "dos", Size: 20, ContentSize: 20, Copies: []DuplicateCopy{{Path: `C:\a\2.bin`}, {Path: `C:\b\2.bin`}}},
+		{Hash: "dos", Size: 20, ContentSize: 20, Copies: []DuplicateCopy{{Path: at(`C:\a\2.bin`)}, {Path: at(`C:\b\2.bin`)}}},
 	}}
 }
 
 func planCode(tasks map[string]dupTask, path string) actions.Code {
-	task, ok := tasks[strings.ToLower(path)]
+	task, ok := tasks[paths.Key(path)]
 	if !ok {
 		return "sin tarea"
 	}
@@ -167,16 +167,19 @@ func TestPlanChoicesValidatesAgainstReport(t *testing.T) {
 		path   string
 		want   actions.Code
 	}{
-		{"válida", DuplicateChoice{`C:\a\1.bin`, []string{`C:\b\1.bin`}}, `C:\b\1.bin`, ""},
-		{"conservar lo mismo que se borra", DuplicateChoice{`C:\a\1.bin`, []string{`C:\A\1.BIN`}}, `C:\A\1.BIN`, actions.CodeNoCopyLeft},
-		{"la lista incluye la que queda", DuplicateChoice{`C:\a\1.bin`, []string{`C:\b\1.bin`, `C:\a\1.bin`}}, `C:\b\1.bin`, actions.CodeNoCopyLeft},
-		{"de otro grupo", DuplicateChoice{`C:\a\1.bin`, []string{`C:\b\2.bin`}}, `C:\b\2.bin`, actions.CodeNotDuplicate},
-		{"la que queda no existe", DuplicateChoice{`C:\z.bin`, []string{`C:\b\1.bin`}}, `C:\b\1.bin`, actions.CodeNotDuplicate},
-		{"ruta inventada", DuplicateChoice{`C:\a\1.bin`, []string{`C:\Windows\x.dll`}}, `C:\Windows\x.dll`, actions.CodeNotDuplicate},
-		{"rastreada por git", DuplicateChoice{`C:\a\1.bin`, []string{`C:\c\1.bin`}}, `C:\c\1.bin`, actions.CodeKeep},
+		{"válida", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\b\1.bin`)}}, at(`C:\b\1.bin`), ""},
+		{"conservar lo mismo que se borra", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\A\1.BIN`)}}, at(`C:\A\1.BIN`), actions.CodeNoCopyLeft},
+		{"la lista incluye la que queda", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\b\1.bin`), at(`C:\a\1.bin`)}}, at(`C:\b\1.bin`), actions.CodeNoCopyLeft},
+		{"de otro grupo", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\b\2.bin`)}}, at(`C:\b\2.bin`), actions.CodeNotDuplicate},
+		{"la que queda no existe", DuplicateChoice{at(`C:\z.bin`), []string{at(`C:\b\1.bin`)}}, at(`C:\b\1.bin`), actions.CodeNotDuplicate},
+		{"ruta inventada", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\Windows\x.dll`)}}, at(`C:\Windows\x.dll`), actions.CodeNotDuplicate},
+		{"rastreada por git", DuplicateChoice{at(`C:\a\1.bin`), []string{at(`C:\c\1.bin`)}}, at(`C:\c\1.bin`), actions.CodeKeep},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			if !paths.Same("a", "A") && c.path == at(`C:\A\1.BIN`) {
+				t.Skip("este sistema distingue mayúsculas")
+			}
 			_, tasks := planChoices(testReport(), []DuplicateChoice{c.choice})
 			if got := planCode(tasks, c.path); got != c.want {
 				t.Fatalf("código = %q, se esperaba %q", got, c.want)
@@ -188,13 +191,13 @@ func TestPlanChoicesValidatesAgainstReport(t *testing.T) {
 // Dos decisiones cruzadas no pueden sumarse para borrar todas las copias.
 func TestPlanChoicesRefusesCrossedChoices(t *testing.T) {
 	_, tasks := planChoices(testReport(), []DuplicateChoice{
-		{`C:\a\2.bin`, []string{`C:\b\2.bin`}},
-		{`C:\b\2.bin`, []string{`C:\a\2.bin`}},
+		{at(`C:\a\2.bin`), []string{at(`C:\b\2.bin`)}},
+		{at(`C:\b\2.bin`), []string{at(`C:\a\2.bin`)}},
 	})
-	if got := planCode(tasks, `C:\b\2.bin`); got != "" {
+	if got := planCode(tasks, at(`C:\b\2.bin`)); got != "" {
 		t.Fatalf("primera: %q", got)
 	}
-	if got := planCode(tasks, `C:\a\2.bin`); got != actions.CodeNoCopyLeft {
+	if got := planCode(tasks, at(`C:\a\2.bin`)); got != actions.CodeNoCopyLeft {
 		t.Fatalf("segunda: %q", got)
 	}
 }
@@ -210,23 +213,9 @@ func waitClean(t *testing.T, service *DuplicateService) CleanStatus {
 	return CleanStatus{}
 }
 
-func restoreFromBin(t *testing.T, original string) {
-	t.Helper()
-	script := fmt.Sprintf(`
-$bin = (New-Object -ComObject Shell.Application).Namespace(10)
-$bin.Items() | Where-Object { $bin.GetDetailsOf($_, 1) -eq '%s' } | ForEach-Object { $_.InvokeVerb('undelete') }`,
-		strings.ReplaceAll(filepath.Dir(original), "'", "''"))
-	if out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput(); err != nil {
-		t.Fatalf("restaurar: %v: %s", err, out)
-	}
-	if _, err := os.Lstat(original); err != nil {
-		t.Fatalf("no se restauró %s: %v", original, err)
-	}
-}
-
-// Ida y vuelta real: una copia a la papelera, la otra intacta, y se restaura. La
-// papelera oculta extensiones, así que restoreFromBin busca por carpeta original.
+// Ida y vuelta real: una copia a la papelera, la otra intacta, y se restaura.
 func TestCleanRealRoundTrip(t *testing.T) {
+	isolateBin(t)
 	same := dupBytes('a')
 	root := dupFixture(t, map[string][]byte{"fotos/a.jpg": same, "respaldo/a.jpg": same})
 	keep, remove := filepath.Join(root, "fotos", "a.jpg"), filepath.Join(root, "respaldo", "a.jpg")
@@ -354,18 +343,22 @@ func TestCleanRefusesOverflowAndKeepsCopy(t *testing.T) {
 }
 
 func TestInFoldersRespectsBoundaries(t *testing.T) {
-	folders := []string{`C:\Fotos`, `D:\Respaldo\`}
-	for _, path := range []string{`C:\Fotos\a.jpg`, `c:\fotos\2019\a.jpg`, `D:\Respaldo\a.jpg`} {
+	folders := []string{at(`C:\Fotos`), at(`D:\Respaldo\`)}
+	inside := []string{at(`C:\Fotos\a.jpg`), at(`C:\Fotos\2019\a.jpg`), at(`D:\Respaldo\a.jpg`)}
+	if paths.Same("a", "A") {
+		inside = append(inside, at(`c:\fotos\2019\a.jpg`))
+	}
+	for _, path := range inside {
 		if !inFolders(path, folders) {
 			t.Errorf("%s debía entrar", path)
 		}
 	}
-	for _, path := range []string{`C:\Fotos2\a.jpg`, `C:\Otra\Fotos\a.jpg`, `D:\a.jpg`} {
+	for _, path := range []string{at(`C:\Fotos2\a.jpg`), at(`C:\Otra\Fotos\a.jpg`), at(`D:\a.jpg`)} {
 		if inFolders(path, folders) {
 			t.Errorf("%s no debía entrar", path)
 		}
 	}
-	if !inFolders(`C:\x`, nil) {
+	if !inFolders(at(`C:\x`), nil) {
 		t.Error("sin carpetas vale todo")
 	}
 }

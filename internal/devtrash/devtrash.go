@@ -11,9 +11,13 @@ import (
 	"strings"
 	"sync"
 
+	"el-buscador/internal/paths"
 	"el-buscador/internal/rules"
 	"el-buscador/internal/scanner"
 )
+
+// electronApp es donde una app de Electron guarda su código.
+const electronApp = paths.Separator + "resources" + paths.Separator + "app"
 
 const (
 	CategoryProject = "project"
@@ -138,18 +142,9 @@ var pythonLocks = []lockfile{
 	{"requirements.txt", "pip install -r requirements.txt"},
 }
 
-// skippedDirs tiene programas instalados y extensiones. Sus node_modules parecen
-// de un proyecto, pero borrarlos rompe esas apps.
-var skippedDirs = []string{"appdata", "windows", "program files", "program files (x86)", "programdata"}
-
-func isSkippedDir(name string) bool {
-	return strings.HasPrefix(name, ".") || strings.HasPrefix(name, "$") ||
-		slices.Contains(skippedDirs, strings.ToLower(name))
-}
-
 func isGeneratedName(name string) bool {
 	return slices.ContainsFunc(projectRules, func(rule projectRule) bool {
-		return strings.EqualFold(rule.name, name)
+		return paths.Same(rule.name, name)
 	})
 }
 
@@ -181,8 +176,11 @@ func Analyze(ctx context.Context, result *scanner.Result, catalog *rules.Catalog
 	}
 	var candidates []candidate
 	result.WalkDirs(func(entry scanner.Entry) bool {
+		if catalog.IsSystemPath(entry.Path) {
+			return false
+		}
 		// Así se instalan las apps de Electron: es un programa, no un proyecto.
-		if strings.HasSuffix(strings.ToLower(entry.Path), `\resources\app`) {
+		if strings.HasSuffix(strings.ToLower(entry.Path), electronApp) {
 			return false
 		}
 		if rule, ok := matchRule(entry); ok {
@@ -246,7 +244,7 @@ func matchRule(entry scanner.Entry) (projectRule, bool) {
 	}
 	parent := filepath.Dir(entry.Path)
 	for _, rule := range projectRules {
-		if !strings.EqualFold(rule.name, entry.Name) {
+		if !paths.Same(rule.name, entry.Name) {
 			continue
 		}
 		if rule.insideMarker != "" && exists(filepath.Join(entry.Path, rule.insideMarker)) {
@@ -380,11 +378,11 @@ func findLock(project string, locks []lockfile) (lockfile, bool) {
 	return lockfile{}, false
 }
 
+// cacheRule es la caché global de una herramienta. Siempre se vuelve a llenar sola.
 type cacheRule struct {
 	base    string
 	rel     string
 	kind    string
-	level   rules.Level
 	what    rules.Text
 	command string
 }
@@ -392,21 +390,8 @@ type cacheRule struct {
 func findCaches(result *scanner.Result, catalog *rules.Catalog) []Finding {
 	env := catalog.Env()
 	downloadsAgain := rules.Text{ES: "Se vuelve a descargar cuando hace falta.", EN: "It's downloaded again when needed."}
-	caches := []cacheRule{
-		{env.LocalAppData, `pnpm\store`, "pnpm", rules.LevelSafe, rules.Text{ES: "Almacén global de pnpm.", EN: "Global pnpm store."}, "pnpm store prune"},
-		{env.LocalAppData, `npm-cache`, "npm", rules.LevelSafe, rules.Text{ES: "Caché de npm.", EN: "npm cache."}, "npm cache clean --force"},
-		{env.LocalAppData, `Yarn\Cache`, "Yarn", rules.LevelSafe, rules.Text{ES: "Caché de Yarn.", EN: "Yarn cache."}, "yarn cache clean"},
-		{env.LocalAppData, `Composer`, "Composer", rules.LevelSafe, rules.Text{ES: "Caché de Composer.", EN: "Composer cache."}, "composer clear-cache"},
-		{env.LocalAppData, `go-build`, "Go build", rules.LevelSafe, rules.Text{ES: "Caché de compilación de Go.", EN: "Go build cache."}, "go clean -cache"},
-		{env.Home, `go\pkg\mod`, "Go modules", rules.LevelSafe, rules.Text{ES: "Módulos descargados de Go.", EN: "Downloaded Go modules."}, "go clean -modcache"},
-		{env.LocalAppData, `pip\Cache`, "pip", rules.LevelSafe, rules.Text{ES: "Caché de pip.", EN: "pip cache."}, "pip cache purge"},
-		{env.Home, `.cargo\registry`, "Cargo", rules.LevelSafe, rules.Text{ES: "Paquetes descargados de Cargo.", EN: "Downloaded Cargo packages."}, ""},
-		{env.Home, `.gradle\caches`, "Gradle", rules.LevelSafe, rules.Text{ES: "Caché de Gradle.", EN: "Gradle cache."}, ""},
-		{env.Home, `.m2\repository`, "Maven", rules.LevelSafe, rules.Text{ES: "Paquetes descargados de Maven.", EN: "Downloaded Maven packages."}, ""},
-	}
-
 	var findings []Finding
-	for _, cache := range caches {
+	for _, cache := range toolCaches(env) {
 		if cache.base == "" {
 			continue
 		}
@@ -415,15 +400,15 @@ func findCaches(result *scanner.Result, catalog *rules.Catalog) []Finding {
 		if !ok || entry.Size < minFindingSize {
 			continue
 		}
-		advice := rules.Advice{Level: cache.level, Reason: cache.what.Join(downloadsAgain)}
+		advice := rules.Advice{Level: rules.LevelSafe, Reason: cache.what.Join(downloadsAgain)}
 		if cache.command != "" {
 			advice.Action = rules.Text{ES: "Límpialo con: " + cache.command, EN: "Clean it with: " + cache.command}
 		}
 		findings = append(findings, Finding{Path: entry.Path, Kind: cache.kind, Category: CategoryCache, Size: entry.Size, Advice: advice, Command: strings.Fields(cache.command)})
 	}
 
-	if env.LocalAppData != "" {
-		if entry, ok := result.Lookup(filepath.Join(env.LocalAppData, "Docker")); ok && entry.Size >= minFindingSize {
+	if path := dockerFolder(env); path != "" {
+		if entry, ok := result.Lookup(path); ok && entry.Size >= minFindingSize {
 			if advice, ok := catalog.Explain(entry.Path, true); ok {
 				findings = append(findings, Finding{Path: entry.Path, Kind: "Docker", Category: CategoryCache, Size: entry.Size, Advice: advice})
 			}

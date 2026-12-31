@@ -14,6 +14,8 @@ import (
 	"time"
 
 	xdraw "golang.org/x/image/draw"
+
+	"el-buscador/internal/localfile"
 )
 
 // thumbCapBytes es el tope de la caché de miniaturas en disco.
@@ -51,7 +53,7 @@ func Thumb(file File, px int, dir string) ([]byte, error) {
 // decodeForThumb decodifica con la misma guardia que el hash: se rechazan las
 // imágenes enormes leyendo solo el encabezado, antes de gastar memoria.
 func decodeForThumb(path string) (image.Image, error) {
-	opened, err := os.Open(longPath(path))
+	opened, err := localfile.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +65,7 @@ func decodeForThumb(path string) (image.Image, error) {
 	if config.Width <= 0 || config.Height <= 0 || config.Width*config.Height > maxPixels {
 		return nil, errTooBig
 	}
-	file, err := os.Open(longPath(path))
+	file, err := localfile.Open(path)
 	if err != nil {
 		return nil, err
 	}

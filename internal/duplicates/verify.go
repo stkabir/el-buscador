@@ -3,22 +3,20 @@ package duplicates
 import (
 	"context"
 	"errors"
-	"strings"
-
-	"golang.org/x/sys/windows"
 
 	"el-buscador/internal/actions"
+	"el-buscador/internal/paths"
 )
 
 // VerifyCopy comprueba justo antes de borrar que copy sea una copia real de keep y
 // que keep siga intacta. Lee ambos completos y nunca usa la caché: es la última
 // defensa para no dejar al usuario sin ninguna copia.
 func VerifyCopy(ctx context.Context, keep, copyPath, wantHash string, size int64) error {
-	if strings.EqualFold(keep, copyPath) {
+	if paths.Same(keep, copyPath) {
 		return actions.Refuse(actions.CodeNoCopyLeft)
 	}
 	// La copia que se conserva no puede ser una que ya está en la papelera.
-	if strings.Contains(strings.ToLower(keep), `\$recycle.bin\`) {
+	if inTrash(keep) {
 		return actions.Refuse(actions.CodeNoCopyLeft)
 	}
 
@@ -51,7 +49,7 @@ func VerifyCopy(ctx context.Context, keep, copyPath, wantHash string, size int64
 	return nil
 }
 
-func hashForVerify(ctx context.Context, path string, size int64) (string, windows.ByHandleFileInformation, error) {
+func hashForVerify(ctx context.Context, path string, size int64) (string, openInfo, error) {
 	f, info, err := openForRead(path)
 	if err != nil {
 		return "", info, err
@@ -62,9 +60,4 @@ func hashForVerify(ctx context.Context, path string, size int64) (string, window
 	}
 	hash, err := hashStream(ctx, f, nil)
 	return hash, info, err
-}
-
-func sameFile(a, b windows.ByHandleFileInformation) bool {
-	return a.VolumeSerialNumber == b.VolumeSerialNumber &&
-		a.FileIndexHigh == b.FileIndexHigh && a.FileIndexLow == b.FileIndexLow
 }

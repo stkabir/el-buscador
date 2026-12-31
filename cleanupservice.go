@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -100,7 +99,7 @@ func (j *cleanJob) begin(total int) (context.Context, bool) {
 func (j *cleanJob) run(ctx context.Context, cleaner actions.Cleaner, work []actions.Request, after func([]actions.Outcome)) {
 	drive := ""
 	if len(work) > 0 {
-		drive = filepath.VolumeName(work[0].Path)
+		drive = disk.DriveOf(work[0].Path)
 	}
 	before, beforeErr := usageOf(drive)
 	go func() {
@@ -153,7 +152,7 @@ func binSpaceOf(drive string) actions.BinSpace {
 	if err != nil {
 		return actions.BinSpace{}
 	}
-	space, err := actions.RecycleBinSpace(usage.Drive + `\`)
+	space, err := actions.RecycleBinSpace(disk.Root(usage.Drive))
 	if err != nil {
 		return actions.BinSpace{}
 	}
@@ -164,11 +163,11 @@ func binSpaceOf(drive string) actions.BinSpace {
 }
 
 // Plan valida una selección y dice qué pasaría con cada elemento, sin tocar nada.
-func (s *CleanupService) Plan(paths []string) (CleanPlan, error) {
+func (s *CleanupService) Plan(selected []string) (CleanPlan, error) {
 	ctx := context.Background()
 	guard := s.guard(ctx)
 	plan := CleanPlan{Items: []CleanPlanItem{}, Bin: binSpaceOf(s.scan.scannedDrive())}
-	for _, path := range actions.CollapseNested(paths) {
+	for _, path := range actions.CollapseNested(selected) {
 		item := CleanPlanItem{Path: path, Method: actions.MethodTrash, Size: s.scan.scannedSize(path)}
 
 		checked, err := guard.Check(path, true)
@@ -299,7 +298,7 @@ func (s *CleanupService) Status() CleanStatus { return s.job.snapshot() }
 // Cancel detiene la limpieza. Lo que ya llegó a la papelera ahí se queda.
 func (s *CleanupService) Cancel() { s.job.stop() }
 
-// Reveal muestra en el Explorador un elemento del último escaneo. Solo lee.
+// Reveal muestra en el administrador de archivos un elemento del último escaneo. Solo lee.
 func (s *CleanupService) Reveal(path string) error {
 	if _, known := s.scan.scannedIsDir(path); !known {
 		return errNoScan

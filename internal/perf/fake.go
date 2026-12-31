@@ -1,3 +1,5 @@
+//go:build windows
+
 package perf
 
 // Duplicados de prueba para los ajustes: jamás tocan el registro ni la

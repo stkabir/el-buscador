@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
 	"el-buscador/internal/actions"
 	"el-buscador/internal/devtrash"
 	"el-buscador/internal/duplicates"
+	"el-buscador/internal/paths"
 	"el-buscador/internal/rules"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -92,8 +92,8 @@ func (s *DuplicateService) hashCachePath() string {
 	if s.cachePath != "" {
 		return s.cachePath
 	}
-	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "el-buscador")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, ok := paths.AppData()
+	if !ok {
 		return filepath.Join(os.TempDir(), "el-buscador-hashes.db")
 	}
 	return filepath.Join(dir, "hashes.db")
@@ -104,13 +104,10 @@ func inFolders(path string, folders []string) bool {
 	if len(folders) == 0 {
 		return true
 	}
-	lower := strings.ToLower(path)
-	return slices.ContainsFunc(folders, func(folder string) bool {
-		return strings.HasPrefix(lower, strings.TrimSuffix(strings.ToLower(folder), `\`)+`\`)
-	})
+	return slices.ContainsFunc(folders, func(folder string) bool { return paths.Inside(path, folder) })
 }
 
-// ChooseFolder pide una carpeta con el diálogo de Windows. Vacío significa que el
+// ChooseFolder pide una carpeta con el diálogo del sistema. Vacío significa que el
 // usuario canceló.
 func (s *DuplicateService) ChooseFolder(title string) (string, error) {
 	if pick := nextFolderPick(); pick != "" {
@@ -338,7 +335,7 @@ func planChoices(report DuplicateReport, choices []DuplicateChoice) ([]actions.R
 	for i := range report.Groups {
 		group := &report.Groups[i]
 		for _, item := range group.Copies {
-			members[strings.ToLower(item.Path)] = member{group, item}
+			members[paths.Key(item.Path)] = member{group, item}
 		}
 	}
 
@@ -346,9 +343,9 @@ func planChoices(report DuplicateReport, choices []DuplicateChoice) ([]actions.R
 	tasks := make(map[string]dupTask)
 	guaranteed := make(map[*DuplicateGroup]string)
 	for _, choice := range choices {
-		keepLower := strings.ToLower(choice.Keep)
+		keepLower := paths.Key(choice.Keep)
 		kept, keepKnown := members[keepLower]
-		conflict := slices.ContainsFunc(choice.Delete, func(path string) bool { return strings.EqualFold(path, choice.Keep) })
+		conflict := slices.ContainsFunc(choice.Delete, func(path string) bool { return paths.Same(path, choice.Keep) })
 		if keepKnown {
 			if previous, decided := guaranteed[kept.group]; decided && previous != keepLower {
 				conflict = true
@@ -358,7 +355,7 @@ func planChoices(report DuplicateReport, choices []DuplicateChoice) ([]actions.R
 		}
 
 		for _, path := range choice.Delete {
-			lower := strings.ToLower(path)
+			lower := paths.Key(path)
 			if _, seen := tasks[lower]; seen {
 				continue
 			}
@@ -407,13 +404,13 @@ func (s *DuplicateService) Clean(choices []DuplicateChoice) error {
 		Guard: actions.Guard{
 			Env: rules.EnvFromOS(),
 			Scanned: func(path string) (bool, bool) {
-				_, known := tasks[strings.ToLower(path)]
+				_, known := tasks[paths.Key(path)]
 				return false, known
 			},
 			Classify: func(path string, _ bool) (rules.Advice, bool) { return classifyCopy(ctx, path, catalog) },
 		},
 		Trash: func(path string, canceled func() bool) (string, error) {
-			task := tasks[strings.ToLower(path)]
+			task := tasks[paths.Key(path)]
 			if task.err != nil {
 				return "", task.err
 			}
@@ -446,7 +443,7 @@ func (s *DuplicateService) forgetCleaned(outcomes []actions.Outcome) {
 	gone := make(map[string]bool)
 	for _, outcome := range outcomes {
 		if outcome.Status == actions.StatusDone {
-			gone[strings.ToLower(outcome.Path)] = true
+			gone[paths.Key(outcome.Path)] = true
 		}
 	}
 	s.mu.Lock()
@@ -455,7 +452,7 @@ func (s *DuplicateService) forgetCleaned(outcomes []actions.Outcome) {
 	var total int64
 	for _, group := range s.report.Groups {
 		group.Copies = slices.DeleteFunc(slices.Clone(group.Copies), func(item DuplicateCopy) bool {
-			return gone[strings.ToLower(item.Path)]
+			return gone[paths.Key(item.Path)]
 		})
 		group.Reclaimable = reclaimable(group)
 		if len(group.Copies) > 1 && group.Reclaimable > 0 {
@@ -475,12 +472,12 @@ func (s *DuplicateService) CleanStatus() CleanStatus { return s.job.snapshot() }
 // CancelClean detiene la limpieza. Lo que ya llegó a la papelera ahí se queda.
 func (s *DuplicateService) CancelClean() { s.job.stop() }
 
-// Reveal muestra en el Explorador una copia del reporte. Solo lee.
+// Reveal muestra en el administrador de archivos una copia del reporte. Solo lee.
 func (s *DuplicateService) Reveal(path string) error {
 	s.mu.Lock()
 	known := false
 	for _, group := range s.report.Groups {
-		if slices.ContainsFunc(group.Copies, func(item DuplicateCopy) bool { return strings.EqualFold(item.Path, path) }) {
+		if slices.ContainsFunc(group.Copies, func(item DuplicateCopy) bool { return paths.Same(item.Path, path) }) {
 			known = true
 			break
 		}

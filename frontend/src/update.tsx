@@ -1,9 +1,10 @@
 import { createContext } from "preact";
 import { useContext, useEffect, useState } from "preact/hooks";
-import { UpdateService } from "../bindings/el-buscador";
+import { SystemService, UpdateService } from "../bindings/el-buscador";
 import { focusRing } from "./cleanup";
 import { useI18n, type Dictionary } from "./i18n";
 import type { MenuAction } from "./menu";
+import { system } from "./system";
 import { failToast, showToast } from "./toast";
 
 type Status = Awaited<ReturnType<typeof UpdateService.Status>>;
@@ -19,8 +20,10 @@ export function useUpdates(t: Dictionary) {
     // La versión instalada se sabe al instante; revisar tarda lo que tarde la red.
     // Revisar no debe estorbar el arranque, y sin internet no pasa nada.
     UpdateService.Status()
-      .then(setStatus)
-      .then(() => UpdateService.Check())
+      .then((next) => {
+        setStatus(next);
+        return system.selfUpdate ? UpdateService.Check() : next;
+      })
       .then(setStatus)
       .catch(console.error);
   }, []);
@@ -64,11 +67,22 @@ export function useUpdateEntry(): MenuAction {
   const { t } = useI18n();
   const updates = useContext(Updates);
   const status = updates?.status;
+  const value = status?.version === "dev" ? "dev" : status?.version;
+  // Sin actualización propia, las versiones nuevas se descargan a mano.
+  if (!system.selfUpdate) {
+    return {
+      id: "update",
+      label: t.updatePage,
+      icon: "update",
+      value,
+      action: () => void SystemService.OpenReleases().catch(failToast(t.actionFailed)),
+    };
+  }
   return {
     id: "update",
     label: t.updateCheck,
     icon: "update",
-    value: status?.version === "dev" ? "dev" : status?.version,
+    value,
     // En desarrollo no hay contra qué comparar, y revisar no debe pisar una instalación.
     disabled: !status || status.version === "dev" || status.state === "installing" || status.state === "checking",
     action: () => void updates?.check(),

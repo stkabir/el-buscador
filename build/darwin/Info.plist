@@ -5,7 +5,7 @@
 		<key>CFBundleExecutable</key>
 		<string>el-buscador</string>
 		<key>CFBundleGetInfoString</key>
-		<string>Open source</string>
+		<string>GPL-3.0</string>
 		<key>CFBundleIconFile</key>
 		<string>icons</string>
 		<key>CFBundleIconName</key>
@@ -22,6 +22,18 @@
 		<string>0.0.1</string>
 		<key>LSMinimumSystemVersion</key>
 		<string>12.0.0</string>
+		<key>LSApplicationCategoryType</key>
+		<string>public.app-category.utilities</string>
+		<key>NSDesktopFolderUsageDescription</key>
+		<string>El Buscador mide qué ocupa espacio en tu escritorio. No abre nada que esté solo en la nube.</string>
+		<key>NSDocumentsFolderUsageDescription</key>
+		<string>El Buscador mide qué ocupa espacio en tus documentos. No abre nada que esté solo en la nube.</string>
+		<key>NSDownloadsFolderUsageDescription</key>
+		<string>El Buscador mide qué ocupa espacio en tus descargas.</string>
+		<key>NSRemovableVolumesUsageDescription</key>
+		<string>El Buscador mide qué ocupa espacio en tus otros discos.</string>
+		<key>NSNetworkVolumesUsageDescription</key>
+		<string>El Buscador revisa qué discos están conectados. No analiza los de red.</string>
 		<key>NSHighResolutionCapable</key>
 		<string>true</string>
 		<key>NSHumanReadableCopyright</key>

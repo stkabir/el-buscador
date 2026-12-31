@@ -5,6 +5,7 @@ import { CleanupService } from "../bindings/el-buscador";
 import type { Advice } from "./advice";
 import { useI18n } from "./i18n";
 import type { MenuEntry } from "./menu";
+import { folderOf as parentFolder, system } from "./system";
 import { failToast, showToast } from "./toast";
 
 // Selection es lo marcado para limpiar. Se comparte entre todas las vistas de
@@ -22,9 +23,7 @@ export function canClean(advice: Advice | undefined) {
 }
 
 export function folderOf(path: string) {
-  const index = path.lastIndexOf("\\");
-  if (index <= 0) return path;
-  const folder = path.slice(0, index);
+  const folder = parentFolder(path);
   // La raíz del disco conserva su diagonal: "C:" solo no es una carpeta del índice.
   return folder.endsWith(":") ? `${folder}\\` : folder;
 }
@@ -65,7 +64,7 @@ export function useRowMenu() {
     if (canClean(advice)) {
       cleanup.push({ id: "select", label: selected.has(path) ? t.unselectAction : t.selectAction, icon: "select", action: () => toggle(path, size) });
     }
-    if (advice?.synced && size > 0) {
+    if (system.freeUp && advice?.synced && size > 0) {
       cleanup.push({ id: "free-up", label: t.freeUpAction, icon: "cloud", action: () => freeUp(path) });
     }
     return cleanup.length > 0 ? [...entries, "-", ...cleanup] : entries;

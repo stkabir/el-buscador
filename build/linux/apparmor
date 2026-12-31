@@ -1,0 +1,11 @@
+# Ubuntu 24.04 y posteriores solo dejan aislar procesos a los programas con un permiso como
+# este. WebKit, que dibuja la ventana, aísla los suyos: sin él la ventana queda en blanco.
+# No limita ni agrega nada más. Es la misma forma que usa Ubuntu para Epiphany.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile el-buscador /usr/bin/el-buscador flags=(unconfined) {
+  userns,
+
+  include if exists <local/el-buscador>
+}

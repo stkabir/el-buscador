@@ -1,18 +1,19 @@
 import { useI18n } from "./i18n";
 import { focusRing, secondaryButton } from "./cleanup";
 import { MenuButton } from "./menu";
+import { isInside, separator } from "./system";
 
 export type Crumb = { name: string; path: string };
 
 /** Las carpetas desde la raíz escaneada hasta path. */
 export function crumbsOf(root: string, path: string): Crumb[] {
-  const base = root.endsWith("\\") ? root.slice(0, -1) : root;
-  const inside = path.toLowerCase().startsWith(`${base.toLowerCase()}\\`);
-  const list: Crumb[] = [{ name: base, path: root }];
-  if (!inside) return list;
+  const base = root.endsWith(separator) ? root.slice(0, -1) : root;
+  // En Mac y Linux la raíz es "/", que sin la diagonal se queda sin nombre.
+  const list: Crumb[] = [{ name: base || root, path: root }];
+  if (!isInside(path, root)) return list;
   let current = base;
-  for (const name of path.slice(base.length + 1).split("\\").filter(Boolean)) {
-    current = `${current}\\${name}`;
+  for (const name of path.slice(base.length + 1).split(separator).filter(Boolean)) {
+    current = `${current}${separator}${name}`;
     list.push({ name, path: current });
   }
   return list;

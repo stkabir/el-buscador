@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"el-buscador/internal/paths"
 )
 
 const (
@@ -57,7 +59,8 @@ type Candidate struct {
 	// Size es el tamaño real del contenido y Allocated lo que ocupa en disco.
 	Size      int64
 	Allocated int64
-	// Modified es el FILETIME de la última modificación.
+	// Modified es la última modificación en intervalos de 100 ns desde 1601, como la da
+	// Windows. Detecta cambios de menos de un segundo.
 	Modified  int64
 	CloudOnly bool
 }
@@ -558,13 +561,13 @@ func (r *Result) Find(path string) (Entry, bool) {
 	}
 	if n := r.root.find(filepath.Dir(path)); n != nil {
 		for _, file := range n.files {
-			if candidate := n.join(file.name); strings.EqualFold(candidate, path) {
+			if candidate := n.join(file.name); paths.Same(candidate, path) {
 				return Entry{Name: file.name, Path: candidate, Size: file.size, Cloud: file.cloud, Files: 1}, true
 			}
 		}
 	}
 	for _, file := range r.summary.TopFiles {
-		if strings.EqualFold(file.Path, path) {
+		if paths.Same(file.Path, path) {
 			return file, true
 		}
 	}
@@ -631,11 +634,7 @@ func (n *node) path() string {
 }
 
 func (n *node) join(name string) string {
-	path := n.path()
-	if strings.HasSuffix(path, `\`) {
-		return path + name
-	}
-	return path + `\` + name
+	return paths.Join(n.path(), name)
 }
 
 func (n *node) entry() Entry {
@@ -653,18 +652,18 @@ func (n *node) entry() Entry {
 
 func (n *node) find(path string) *node {
 	root := n.path()
-	if len(path) < len(root) || !strings.EqualFold(path[:len(root)], root) {
+	if len(path) < len(root) || !paths.Same(path[:len(root)], root) {
 		return nil
 	}
 
 	current := n
-	for _, part := range strings.Split(strings.Trim(path[len(root):], `\`), `\`) {
+	for _, part := range strings.Split(strings.Trim(path[len(root):], paths.Separator), paths.Separator) {
 		if part == "" {
 			continue
 		}
 		var next *node
 		for _, child := range current.children {
-			if strings.EqualFold(child.name, part) {
+			if paths.Same(child.name, part) {
 				next = child
 				break
 			}
@@ -714,13 +713,14 @@ func compareDesc(a, b int64) int {
 type walker struct {
 	ctx     context.Context
 	tracker *Tracker
+	readDir dirReader
 	sem     chan struct{}
 	wg      sync.WaitGroup
 
 	hardLinks, links, unreadable atomic.Int64
 
 	seenMu sync.Mutex
-	seen   map[int64]struct{}
+	seen   map[fileID]struct{}
 
 	topMu    sync.Mutex
 	top      fileHeap
@@ -755,7 +755,8 @@ func ScanWith(ctx context.Context, root string, tracker *Tracker, options Option
 		ctx:     ctx,
 		tracker: tracker,
 		sem:     make(chan struct{}, max(4, min(runtime.NumCPU(), 16))),
-		seen:    make(map[int64]struct{}),
+		seen:    make(map[fileID]struct{}),
+		readDir: newDirReader(abs),
 
 		skipCandidates: options.SkipCandidates,
 	}
@@ -831,7 +832,7 @@ func (w *walker) read(n *node) {
 	w.tracker.dirs.Add(1)
 
 	var files []fileEntry
-	err := readDir(path, func(e rawEntry) {
+	err := w.readDir(path, func(e rawEntry) {
 		switch classify(e.attrs, e.tag) {
 		case kindDir:
 			skip := n.noCandidates || (w.skipCandidates != nil && w.skipCandidates(e.name))
@@ -888,10 +889,9 @@ func (w *walker) addCandidate(candidate Candidate) {
 	w.candidates = append(w.candidates, candidate)
 }
 
-// isRepeated indica si el ID ya se vio: es otro hard link del mismo archivo. Un
-// ID 0 o -1 significa que el sistema de archivos no da uno confiable.
-func (w *walker) isRepeated(id int64) bool {
-	if id == 0 || id == -1 {
+// isRepeated indica si el ID ya se vio: es otro hard link del mismo archivo.
+func (w *walker) isRepeated(id fileID) bool {
+	if !id.reliable() {
 		return false
 	}
 	w.seenMu.Lock()

@@ -4,6 +4,7 @@ import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, sec
 import { SuggestedBadge } from "./duplicates";
 import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { nameOf } from "./system";
 import { failToast } from "./toast";
 import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
@@ -290,7 +291,7 @@ function ThumbGroup(props: { group: Group; kept?: string[]; onKeep: (path: strin
 								<div class="relative aspect-square overflow-hidden rounded bg-gray-950">
 									{!thumb && <div class="absolute inset-0 animate-pulse bg-gray-800" aria-hidden="true" />}
 									{thumb?.state === "ok" && thumb.data && (
-										<img src={thumb.data} alt={copy.path.slice(copy.path.lastIndexOf("\\") + 1)} class="h-full w-full object-cover" loading="lazy" />
+										<img src={thumb.data} alt={nameOf(copy.path)} class="h-full w-full object-cover" loading="lazy" />
 									)}
 									{thumb && thumb.state === "cloud" && <TileNote text={t.photosThumbCloud} mark="☁" />}
 									{thumb && thumb.state !== "ok" && thumb.state !== "cloud" && <TileNote text={t.photosThumbError} mark="!" />}
@@ -306,7 +307,7 @@ function ThumbGroup(props: { group: Group; kept?: string[]; onKeep: (path: strin
 							</label>
 							<div class="mt-1 flex items-baseline justify-between gap-1">
 								<span class="min-w-0 flex-1 truncate text-xs text-gray-300" title={copy.path} dir="auto">
-									{copy.path.slice(copy.path.lastIndexOf("\\") + 1)}
+									{nameOf(copy.path)}
 								</span>
 								<span class="shrink-0 text-xs tabular-nums text-gray-500">{format.size(copy.size)}</span>
 							</div>
@@ -360,7 +361,7 @@ function ListGroup(props: { group: Group; kept?: string[]; onKeep: (path: string
 							<div class="min-w-0 flex-1">
 								<div class="flex items-baseline gap-3">
 									<span class="min-w-0 flex-1 truncate" title={copy.path} dir="auto">
-										{copy.path.slice(copy.path.lastIndexOf("\\") + 1)}
+										{nameOf(copy.path)}
 									</span>
 									<span class="shrink-0 text-xs text-gray-500" dir="ltr">
 										{format.number(copy.width)}×{format.number(copy.height)}

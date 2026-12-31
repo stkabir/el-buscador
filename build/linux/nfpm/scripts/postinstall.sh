@@ -18,4 +18,11 @@ else
   echo "Warning: update-mime-database command not found. Custom URL schemes may not be immediately recognized." >&2
 fi
 
+# Activa el permiso que necesita la ventana en Ubuntu 24.04 y posteriores (ver
+# build/linux/apparmor). Sin AppArmor no hace falta.
+if [ -d /sys/kernel/security/apparmor ] && command -v apparmor_parser >/dev/null 2>&1; then
+  apparmor_parser -r -T -W /etc/apparmor.d/el-buscador ||
+    echo "Warning: could not load the AppArmor profile. The window may be blank until you restart." >&2
+fi
+
 exit 0

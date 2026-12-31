@@ -3,6 +3,7 @@ import { DuplicateService } from "../bindings/el-buscador";
 import { BinOver, Finished, RevealButton, Running, focusRing, primaryButton, secondaryButton } from "./cleanup";
 import { DIALOG_TITLE, Dialog } from "./dialog";
 import { useI18n } from "./i18n";
+import { folderOf, isInside, nameOf, pathKey } from "./system";
 import { failToast } from "./toast";
 import { Segmented, Spinner, elapsedText, useElapsed, useStoredView } from "./views";
 
@@ -15,15 +16,6 @@ type BinSpace = Awaited<ReturnType<typeof DuplicateService.BinSpace>>;
 
 const POLL_MS = 250;
 const PAGE = 50;
-
-function folderOf(path: string) {
-  const index = path.lastIndexOf("\\");
-  return index > 0 ? path.slice(0, index) : path;
-}
-
-function nameOf(path: string) {
-  return path.slice(path.lastIndexOf("\\") + 1);
-}
 
 /** Lo que el usuario decidió en un grupo: las copias que se quedan. */
 type Kept = Record<string, string[]>;
@@ -40,15 +32,16 @@ function toDelete(group: Group, kept: string[] | undefined): Copy[] {
 
 // Dónde suele vivir la copia "buena": carpetas de uso diario frente a carpetas
 // que generan los programas. Es solo una sugerencia visual, nunca una marca.
-const personalHints = ["\\documents", "\\desktop", "\\pictures", "\\downloads", "\\videos", "\\music", "\\fotos", "\\fototeca", "\\iclouddrive", "\\onedrive"];
-const generatedHints = ["\\node_modules\\", "\\.git\\", "\\build\\", "\\dist\\", "\\target\\", "\\.cache\\", "\\cache\\", "\\temp\\", "\\tmp\\", "\\appdata\\", "$recycle.bin", "\\windows\\", "\\program files", "\\programdata"];
+const personalHints = ["\\documents", "\\desktop", "\\pictures", "\\downloads", "\\videos", "\\movies", "\\music", "\\documentos", "\\escritorio", "\\imágenes", "\\descargas", "\\fotos", "\\fototeca", "\\iclouddrive", "\\onedrive"];
+const generatedHints = ["\\node_modules\\", "\\.git\\", "\\build\\", "\\dist\\", "\\target\\", "\\.cache\\", "\\cache\\", "\\temp\\", "\\tmp\\", "\\appdata\\", "\\library\\", "\\.local\\", "\\.config\\", "$recycle.bin", "\\windows\\", "\\program files", "\\programdata"];
 
 function copyScore(path: string): number {
-  const lower = path.toLowerCase();
+  // Las pistas usan la diagonal de Windows; aquí todas las rutas se comparan igual.
+  const lower = path.toLowerCase().replaceAll("/", "\\");
   let score = 0;
   if (personalHints.some((hint) => lower.includes(hint))) score += 3;
   if (generatedHints.some((hint) => lower.includes(hint))) score -= 3;
-  if (lower.includes("\\users\\")) score += 1;
+  if (lower.includes("\\users\\") || lower.startsWith("\\home\\")) score += 1;
   return score;
 }
 
@@ -118,12 +111,11 @@ export function Duplicates(props: { onCleaned: (paths: string[]) => void; onResc
   // fotos y los respaldos suelen ser árboles. Un grupo sin copias ahí queda como estaba,
   // porque no hay nada que garantice una copia.
   function keepFolder(folder: string) {
-    const prefix = `${folder}\\`.toLowerCase();
     setKept((current) => {
       const next = { ...current };
       for (const group of report?.groups ?? []) {
         const inFolder = copiesOf(group)
-          .filter((copy) => copy.path.toLowerCase().startsWith(prefix))
+          .filter((copy) => isInside(copy.path, folder))
           .map((copy) => copy.path);
         if (inFolder.length > 0) next[group.hash] = inFolder;
       }
@@ -134,8 +126,7 @@ export function Duplicates(props: { onCleaned: (paths: string[]) => void; onResc
   // La carpeta elegida para comparar dice más que la inmediata: "Conservar lo de
   // Fototeca" y no "de 2019".
   function keepRootOf(path: string) {
-    const lower = path.toLowerCase();
-    return folders.find((folder) => lower.startsWith(`${folder}\\`.toLowerCase())) ?? folderOf(path);
+    return folders.find((folder) => isInside(path, folder)) ?? folderOf(path);
   }
 
   async function addFolder() {
@@ -175,7 +166,7 @@ export function Duplicates(props: { onCleaned: (paths: string[]) => void; onResc
       const distinct = new Map<string, string>();
       for (const copy of copiesOf(group)) {
         const folder = folderOf(copy.path);
-        distinct.set(folder.toLowerCase(), folder);
+        distinct.set(pathKey(folder), folder);
       }
       const list = Array.from(distinct.values());
       if (list.length < 2) {
@@ -185,8 +176,8 @@ export function Duplicates(props: { onCleaned: (paths: string[]) => void; onResc
       }
       for (let i = 0; i < list.length; i++) {
         for (let j = i + 1; j < list.length; j++) {
-          const [a, b] = [list[i], list[j]].sort((x, y) => x.toLowerCase().localeCompare(y.toLowerCase()));
-          const key = `${a.toLowerCase()}|${b.toLowerCase()}`;
+          const [a, b] = [list[i], list[j]].sort((x, y) => pathKey(x).localeCompare(pathKey(y)));
+          const key = `${pathKey(a)}|${pathKey(b)}`;
           const entry = pairs.get(key) ?? { a, b, groups: 0, size: 0 };
           entry.groups++;
           entry.size += group.reclaimable;
@@ -203,8 +194,8 @@ export function Duplicates(props: { onCleaned: (paths: string[]) => void; onResc
   // Con filtro activo, la lista de grupos solo muestra los del par elegido.
   const visibleGroups = pair
     ? groups.filter((group) => {
-        const lower = copiesOf(group).map((copy) => folderOf(copy.path).toLowerCase());
-        return lower.includes(pair.a.toLowerCase()) && lower.includes(pair.b.toLowerCase());
+        const keys = copiesOf(group).map((copy) => pathKey(folderOf(copy.path)));
+        return keys.includes(pathKey(pair.a)) && keys.includes(pathKey(pair.b));
       })
     : groups;
 

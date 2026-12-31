@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
 	"el-buscador/internal/actions"
+	"el-buscador/internal/paths"
 	"el-buscador/internal/photos"
 	"el-buscador/internal/rules"
 )
@@ -113,7 +113,7 @@ func (s *PhotosService) Start() error {
 	// El índice para las miniaturas: ruta en minúsculas → lugar en files.
 	index := make(map[string]int, len(files))
 	for i, file := range files {
-		index[strings.ToLower(file.Path)] = i
+		index[paths.Key(file.Path)] = i
 	}
 	s.files, s.index = files, index
 
@@ -136,8 +136,8 @@ func (s *PhotosService) Start() error {
 }
 
 func photoCachePath() string {
-	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "el-buscador")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, ok := paths.AppData()
+	if !ok {
 		return filepath.Join(os.TempDir(), "el-buscador-phashes.db")
 	}
 	return filepath.Join(dir, "phashes.db")
@@ -154,7 +154,7 @@ type ThumbResult struct {
 
 // Thumbnails arma las miniaturas de un lote de fotos, con 4 decodificadores en
 // paralelo. Nunca abre un archivo solo en la nube: abrirlo lo descargaría.
-func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
+func (s *PhotosService) Thumbnails(list []string, px int) []ThumbResult {
 	if px < 64 {
 		px = 64
 	}
@@ -165,9 +165,9 @@ func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
 	files, index := s.files, s.index
 	s.mu.Unlock()
 
-	results := make([]ThumbResult, len(paths))
+	results := make([]ThumbResult, len(list))
 	if files == nil || index == nil {
-		for i, path := range paths {
+		for i, path := range list {
 			results[i] = ThumbResult{Path: path, State: "error"}
 		}
 		return results
@@ -182,8 +182,8 @@ func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				path := paths[i]
-				fileIndex, ok := index[strings.ToLower(path)]
+				path := list[i]
+				fileIndex, ok := index[paths.Key(path)]
 				if !ok {
 					results[i] = ThumbResult{Path: path, State: "error"}
 					continue
@@ -206,7 +206,7 @@ func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
 			}
 		}()
 	}
-	for i := range paths {
+	for i := range list {
 		jobs <- i
 	}
 	close(jobs)
@@ -215,8 +215,8 @@ func (s *PhotosService) Thumbnails(paths []string, px int) []ThumbResult {
 }
 
 func photoThumbsDir() string {
-	dir := filepath.Join(os.Getenv("LOCALAPPDATA"), "el-buscador", "thumbs")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, ok := paths.AppData("thumbs")
+	if !ok {
 		return filepath.Join(os.TempDir(), "el-buscador-thumbs")
 	}
 	return dir
@@ -288,7 +288,7 @@ func planPhotos(report PhotosReport, choices []PhotosChoice) ([]actions.Request,
 	for i := range report.Groups {
 		group := &report.Groups[i]
 		for j, copy := range group.Photos {
-			members[strings.ToLower(copy.Path)] = member{group, j}
+			members[paths.Key(copy.Path)] = member{group, j}
 		}
 	}
 
@@ -296,9 +296,9 @@ func planPhotos(report PhotosReport, choices []PhotosChoice) ([]actions.Request,
 	tasks := make(map[string]photoTask)
 	guaranteed := make(map[*PhotoGroup]string)
 	for _, choice := range choices {
-		keepLower := strings.ToLower(choice.Keep)
+		keepLower := paths.Key(choice.Keep)
 		kept, keepKnown := members[keepLower]
-		conflict := slices.ContainsFunc(choice.Delete, func(path string) bool { return strings.EqualFold(path, choice.Keep) })
+		conflict := slices.ContainsFunc(choice.Delete, func(path string) bool { return paths.Same(path, choice.Keep) })
 		if keepKnown {
 			if previous, decided := guaranteed[kept.group]; decided && previous != keepLower {
 				conflict = true
@@ -308,7 +308,7 @@ func planPhotos(report PhotosReport, choices []PhotosChoice) ([]actions.Request,
 		}
 
 		for _, path := range choice.Delete {
-			lower := strings.ToLower(path)
+			lower := paths.Key(path)
 			if _, seen := tasks[lower]; seen {
 				continue
 			}
@@ -359,7 +359,7 @@ func (s *PhotosService) Clean(choices []PhotosChoice) error {
 		Guard: actions.Guard{
 			Env: rules.EnvFromOS(),
 			Scanned: func(path string) (bool, bool) {
-				_, known := tasks[strings.ToLower(path)]
+				_, known := tasks[paths.Key(path)]
 				return false, known
 			},
 			Classify: func(path string, _ bool) (rules.Advice, bool) {
@@ -373,7 +373,7 @@ func (s *PhotosService) Clean(choices []PhotosChoice) error {
 			},
 		},
 		Trash: func(path string, canceled func() bool) (string, error) {
-			task := tasks[strings.ToLower(path)]
+			task := tasks[paths.Key(path)]
 			if task.err != nil {
 				return "", task.err
 			}
@@ -459,7 +459,7 @@ func (s *PhotosService) forgetCleaned(outcomes []actions.Outcome) {
 	gone := make(map[string]bool)
 	for _, outcome := range outcomes {
 		if outcome.Status == actions.StatusDone {
-			gone[strings.ToLower(outcome.Path)] = true
+			gone[paths.Key(outcome.Path)] = true
 		}
 	}
 	s.mu.Lock()
@@ -468,7 +468,7 @@ func (s *PhotosService) forgetCleaned(outcomes []actions.Outcome) {
 	var total int64
 	for _, group := range s.report.Groups {
 		kept := PhotoGroup{Photos: slices.DeleteFunc(slices.Clone(group.Photos), func(copy PhotoCopy) bool {
-			return gone[strings.ToLower(copy.Path)]
+			return gone[paths.Key(copy.Path)]
 		})}
 		// El tamaño del grupo se recalcula con lo que queda: el viejo contaba a
 		// las que ya se fueron.
@@ -495,12 +495,12 @@ func (s *PhotosService) CleanStatus() CleanStatus { return s.job.snapshot() }
 // CancelClean detiene la limpieza. Lo que ya llegó a la papelera ahí se queda.
 func (s *PhotosService) CancelClean() { s.job.stop() }
 
-// Reveal muestra en el Explorador una foto del reporte. Solo lee.
+// Reveal muestra en el administrador de archivos una foto del reporte. Solo lee.
 func (s *PhotosService) Reveal(path string) error {
 	s.mu.Lock()
 	known := false
 	for _, group := range s.report.Groups {
-		if slices.ContainsFunc(group.Photos, func(copy PhotoCopy) bool { return strings.EqualFold(copy.Path, path) }) {
+		if slices.ContainsFunc(group.Photos, func(copy PhotoCopy) bool { return paths.Same(copy.Path, path) }) {
 			known = true
 			break
 		}

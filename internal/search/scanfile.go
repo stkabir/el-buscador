@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"os"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"el-buscador/internal/localfile"
 )
 
 const (
@@ -22,12 +23,7 @@ func searchFile(ctx context.Context, spec Spec, finder *matcher, tracker *Tracke
 	tracker.current.Store(&spec.Path)
 	defer tracker.done.Add(1)
 
-	path := spec.Path
-	if !strings.HasPrefix(path, `\\`) {
-		// El índice puede traer rutas más largas que el límite clásico de Windows.
-		path = `\\?\` + path
-	}
-	file, err := os.Open(path)
+	file, err := localfile.Open(spec.Path)
 	if err != nil {
 		return outcome{err: err}
 	}

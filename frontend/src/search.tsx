@@ -5,6 +5,7 @@ import { LevelChip, type Advice } from "./advice";
 import { useI18n } from "./i18n";
 import { MenuRow } from "./menu";
 import { useRowMenu } from "./rows";
+import { separator } from "./system";
 import { failToast } from "./toast";
 import { GroupedEntries, ViewToggle, byFolder, byType, elapsedText, useElapsed, useStoredView, type ViewMode } from "./views";
 
@@ -401,5 +402,5 @@ function ContentRow(props: { match: ContentMatch; advice: Advice | undefined }) 
 }
 
 function nameOf(path: string) {
-  return path.slice(path.lastIndexOf("\\") + 1);
+  return path.slice(path.lastIndexOf(separator) + 1);
 }

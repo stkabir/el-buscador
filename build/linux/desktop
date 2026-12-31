@@ -1,13 +1,12 @@
 [Desktop Entry]
 Version=1.0
+Type=Application
 Name=El Buscador
 Comment=Analizador de disco que explica qué puedes borrar
-# The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/el-buscador %u
-Terminal=false
-Type=Application
+Comment[en]=Disk analyzer that explains what you can delete
+Exec=el-buscador
 Icon=el-buscador
+Terminal=false
 Categories=Utility;
+Keywords=disco;espacio;limpiar;duplicados;disk;space;clean;duplicates;
 StartupWMClass=el-buscador
-
- 

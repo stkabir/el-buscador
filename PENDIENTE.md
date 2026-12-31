@@ -22,6 +22,10 @@ La app escanea cualquier disco fijo, lista archivos y carpetas pesados, los mues
 | Actualizaciones y publicación | `updateservice.go`, `frontend/src/update.tsx`, `scripts/release/`, `.github/workflows/release.yml` |
 | Logos | `design/logo/` |
 
+**Mac y Linux (beta, 2026-12-30).** El código compila para los tres sistemas: cada paquete separa lo propio con archivos `_windows`, `_linux`, `_darwin` y `_unix`, y `internal/paths` decide cómo comparar rutas. Sin Rendimiento, Liberar espacio, MFT ni actualizador. `.github/workflows/beta-mac-linux.yml` prueba, empaqueta y abre los instaladores. Pendiente: probarla en un equipo real de cada sistema y firmarla con Apple (el workflow ya usa los secretos `APPLE_*` si existen).
+
+Desde Windows solo se puede revisar, no compilar completo: `GOOS=linux CGO_ENABLED=0 go vet -tags purego . ./internal/...`, e igual con `GOOS=darwin`.
+
 Decisiones ya tomadas:
 
 - **Stack:** Go + Wails v3, Vite + Preact + Tailwind, pnpm.

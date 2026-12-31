@@ -12,16 +12,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ErrWouldDeletePermanently significa que Windows no podía usar la papelera y que
-// se detuvo la operación antes de borrar.
-var ErrWouldDeletePermanently = errors.New("la papelera no acepta este elemento")
-
-// ErrInUse significa que otro programa tiene abierto el elemento.
-var ErrInUse = errors.New("elemento en uso")
-
-// ErrCanceled significa que la operación se canceló antes de tocar el elemento.
-var ErrCanceled = errors.New("cancelado")
-
 const (
 	fofSilent          = 0x0004
 	fofNoConfirmation  = 0x0010

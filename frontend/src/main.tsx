@@ -13,10 +13,11 @@ import { Photos } from "./photos";
 import { Performance } from "./performance";
 import { Selection, canClean, useRowMenu } from "./rows";
 import { Search } from "./search";
+import { folderOf, loadSystem, nameOf, pathKey, system } from "./system";
 import { ToastHost, failToast } from "./toast";
 import { UpdateBar, Updates, VersionNote, useUpdateEntry, useUpdates } from "./update";
 import { dictionary, I18n, initialLang, makeFormat, saveLang, useI18n, type Lang } from "./i18n";
-import { GroupedEntries, Segmented, Spinner, ViewToggle, byFolder, byType, elapsedText, folderOf, useElapsed, useStoredView, type ViewMode } from "./views";
+import { GroupedEntries, Segmented, Spinner, ViewToggle, byFolder, byType, elapsedText, useElapsed, useStoredView, type ViewMode } from "./views";
 import "./style.css";
 
 type Usage = NonNullable<Awaited<ReturnType<typeof DiskService.Drives>>>[number];
@@ -45,6 +46,11 @@ function initialMode(): Mode {
     // Sin almacenamiento se empieza en simple, que es la vista para todos.
   }
   return "simple";
+}
+
+/** Cómo se nombra un disco: "D:" en Windows y el nombre de su carpeta en Mac y Linux. */
+function driveName(drive: string): string {
+  return drive === "/" ? "" : nameOf(drive);
 }
 
 function failedStatus(err: unknown): Status {
@@ -212,7 +218,7 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
         {!usageFailed && !usage && <h1 class="text-2xl font-semibold text-gray-400">{t.checkingDisk}</h1>}
         {usage && (
           <>
-            <h1 class="text-2xl font-semibold">{t.diskFree(usage.drive, format.size(usage.free), format.size(usage.total))}</h1>
+            <h1 class="text-2xl font-semibold">{t.diskFree(driveName(usage.drive), format.size(usage.free), format.size(usage.total))}</h1>
             <Bar percent={usedPercent} label={t.spaceUsed} />
           </>
         )}
@@ -226,7 +232,7 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
         {t.scanButton}
       </button>
 
-      {elevated === false && <p class="text-xs text-gray-500">{t.adminHint}</p>}
+      {system.fastScan && elevated === false && <p class="text-xs text-gray-500">{t.adminHint}</p>}
 
       {drives.length > 1 && (
         <div class="flex flex-wrap items-center justify-center gap-2 text-sm text-gray-400" role="group" aria-label={t.otherDrives}>
@@ -239,7 +245,7 @@ function Home(props: { usage: Usage | null; drives: Usage[]; onDrive: (drive: st
               onClick={() => onDrive(item.drive)}
               class={`cursor-pointer rounded-lg border px-3 py-1 ${focusRing} ${item.drive === usage?.drive ? "border-emerald-400 text-white" : "border-gray-700 text-gray-300 hover:bg-gray-800"}`}
             >
-              {item.drive}
+              {item.drive === "/" ? t.systemDrive : driveName(item.drive)}
             </button>
           ))}
         </div>
@@ -363,7 +369,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const used = usage ? usage.total - usage.free : 0;
   const uncounted = used - summary.size;
 
-  const tabs: { id: Tab; label: string; hint?: string }[] = [
+  const allTabs: { id: Tab; label: string; hint?: string }[] = [
     { id: "recover", label: t.tabRecover },
     { id: "map", label: t.tabMap, hint: t.hintMap },
     { id: "explore", label: t.tabExplore, hint: t.hintExplore },
@@ -376,6 +382,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     { id: "dev", label: t.tabDev, hint: t.hintDev },
     { id: "perf", label: t.tabPerf, hint: t.hintPerf },
   ];
+  const tabs = allTabs.filter(({ id }) => id !== "perf" || system.performance);
   // En simple solo se ven lo esencial y la pestaña en la que ya se está:
   // una tarjeta puede llevar a una vista experta sin quedarte atrapado.
   const visible = tabs.filter(({ id }) => (mode === "advanced" ? id !== "recover" : SIMPLE_TABS.includes(id) || id === tab));
@@ -383,7 +390,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
   const groups: { label: string; ids: Tab[] }[] = [
     { label: t.navUnderstand, ids: ["map", "explore", "search", "growth"] },
     { label: t.navClean, ids: ["files", "dirs", "dups", "photos", "dev"] },
-    { label: t.navSystem, ids: ["perf"] },
+    ...(system.performance ? [{ label: t.navSystem, ids: ["perf"] as Tab[] }] : []),
   ];
 
   function requestRescan() {
@@ -391,22 +398,23 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     else onRescan();
   }
 
-  // Ctrl+F busca, Ctrl+1…9 cambia de sección y Retroceso sube de carpeta. Con un
+  // Ctrl+F busca, Ctrl+1…9 cambia de sección (⌘ en Mac) y Retroceso sube de carpeta. Con un
   // diálogo o un menú abierto no hacen nada.
   function onShortcut(event: KeyboardEvent) {
+    const command = system.os === "darwin" ? event.metaKey : event.ctrlKey;
     if (event.defaultPrevented || event.altKey || event.shiftKey || document.querySelector("[role=dialog], [role=menu]")) return;
     const target = event.target;
     const typing = target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type !== "checkbox" && target.type !== "radio");
-    if (event.ctrlKey && event.key.toLowerCase() === "f") {
+    if (command && event.key.toLowerCase() === "f") {
       setTab("search");
       setSearchFocus((count) => count + 1);
     } else if (typing) {
       return;
-    } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+    } else if (command && /^[1-9]$/.test(event.key)) {
       const next = visible[Number(event.key) - 1];
       if (!next) return;
       setTab(next.id);
-    } else if (!event.ctrlKey && event.key === "Backspace" && (tab === "map" || tab === "explore")) {
+    } else if (!event.ctrlKey && !event.metaKey && event.key === "Backspace" && (tab === "map" || tab === "explore")) {
       const parent = parentOf(summary.root, folder);
       if (parent) setFolder(parent);
     } else return;
@@ -424,7 +432,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
     const { id, label, hint } = item;
     const current = tab === id;
     const position = visible.indexOf(item) + 1;
-    const keys = position >= 1 && position <= 9 ? `Ctrl+${position}` : "";
+    const keys = position >= 1 && position <= 9 ? `${system.os === "darwin" ? "⌘" : "Ctrl+"}${position}` : "";
     const style = side
       ? `flex min-h-8 w-full items-center rounded-md px-2 text-left ${current ? "bg-gray-800 font-medium text-white" : "text-gray-400 hover:bg-gray-800/50 hover:text-gray-200"}`
       : `border-b-2 px-4 py-2 ${current ? "border-emerald-400 text-white" : "border-transparent text-gray-400 hover:text-gray-200"}`;
@@ -433,7 +441,7 @@ function Results(props: { summary: Summary; usage: Usage | null; onRescan: () =>
         key={id}
         type="button"
         title={[hint, keys && `(${keys})`].filter(Boolean).join(" ")}
-        aria-keyshortcuts={keys ? keys.replace("Ctrl", "Control") : undefined}
+        aria-keyshortcuts={keys ? keys.replace("Ctrl", "Control").replace("⌘", "Meta+") : undefined}
         aria-current={current ? "page" : undefined}
         onClick={() => setTab(id)}
         class={`shrink-0 cursor-pointer text-sm focus-visible:outline-2 focus-visible:outline-emerald-300 ${side ? "focus-visible:-outline-offset-2" : ""} ${style}`}
@@ -743,15 +751,17 @@ function Recover({ summary, onOpen }: { summary: Summary; onOpen: (tab: Tab) => 
             </button>
           }
         />
-        <RecoverCard
-          title={t.cardPerfTitle}
-          body={t.cardPerfBody}
-          actions={
-            <button type="button" class={secondaryButton} onClick={() => onOpen("perf")}>
-              {t.cardPerfAction}
-            </button>
-          }
-        />
+        {system.performance && (
+          <RecoverCard
+            title={t.cardPerfTitle}
+            body={t.cardPerfBody}
+            actions={
+              <button type="button" class={secondaryButton} onClick={() => onOpen("perf")}>
+                {t.cardPerfAction}
+              </button>
+            }
+          />
+        )}
         {findings.length > 0 && (
           <RecoverCard
             title={t.cardDevTitle}
@@ -849,7 +859,7 @@ function FindingFolders({ title, findings }: { title: string; findings: Finding[
   const map = new Map<string, Finding[]>();
   for (const finding of visible) {
     const folder = folderOf(finding.path);
-    const key = folder.toLowerCase();
+    const key = pathKey(folder);
     const items = map.get(key) ?? [];
     items.push(finding);
     map.set(key, items);
@@ -865,7 +875,7 @@ function FindingFolders({ title, findings }: { title: string; findings: Finding[
       {groups.map(([folder, items]) => (
         <div key={folder} class="mt-2">
           <p class="flex items-baseline gap-3 px-2" title={folder}>
-            <span class="min-w-0 flex-1 truncate text-sm text-gray-200">{folder.slice(folder.lastIndexOf("\\") + 1)}</span>
+            <span class="min-w-0 flex-1 truncate text-sm text-gray-200">{nameOf(folder)}</span>
             <span class="shrink-0 text-xs text-gray-500">{t.countFindings(format.number(items.length), items.length)}</span>
             <span class="shrink-0 font-medium tabular-nums">{format.size(items.reduce((sum, item) => sum + item.size, 0))}</span>
           </p>
@@ -1008,7 +1018,7 @@ function EntryList(props: {
           <MenuRow
             key={entry.path}
             label={t.rowMenu(entry.name)}
-            freeUp={entryAdvice?.synced && entry.size > 0 ? entry.path : undefined}
+            freeUp={system.freeUp && entryAdvice?.synced && entry.size > 0 ? entry.path : undefined}
             entries={() => rowMenu({ path: entry.path, size: entry.size, isDir: entry.isDir, advice: entryAdvice, exploring: !!onOpen })}
           >
             <SelectBox path={entry.path} name={entry.name} size={entry.size} advice={entryAdvice} />
@@ -1046,4 +1056,4 @@ function Bar({ percent, label }: { percent: number; label: string }) {
   );
 }
 
-render(<App />, document.getElementById("app")!);
+void loadSystem().then(() => render(<App />, document.getElementById("app")!));

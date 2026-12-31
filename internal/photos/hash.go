@@ -6,14 +6,14 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"os"
-	"strings"
 
 	xdraw "golang.org/x/image/draw"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
+
+	"el-buscador/internal/localfile"
 )
 
 // DiskDecoder decodifica imágenes del disco con la librería estándar. Los
@@ -23,7 +23,7 @@ type DiskDecoder struct{}
 // Hash decodifica una imagen y calcula su huella perceptual. El error errTooBig
 // marca las imágenes que se saltan por su tamaño en píxeles.
 func (DiskDecoder) Hash(path string) (Photo, error) {
-	opened, err := os.Open(longPath(path))
+	opened, err := localfile.Open(path)
 	if err != nil {
 		return Photo{}, err
 	}
@@ -36,7 +36,7 @@ func (DiskDecoder) Hash(path string) (Photo, error) {
 		return Photo{}, errTooBig
 	}
 	// Config solo lee el encabezado: la imagen completa se abre otra vez.
-	file, err := os.Open(longPath(path))
+	file, err := localfile.Open(path)
 	if err != nil {
 		return Photo{}, err
 	}
@@ -64,12 +64,4 @@ func dHash(img image.Image) uint64 {
 		}
 	}
 	return hash
-}
-
-// longPath evita el límite de 260 caracteres de Windows.
-func longPath(path string) string {
-	if strings.HasPrefix(path, `\\`) {
-		return path
-	}
-	return `\\?\` + path
 }

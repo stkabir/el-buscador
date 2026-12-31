@@ -12,6 +12,9 @@ import (
 // errSetFailed marca que el sistema no aceptó el cambio.
 var errSetFailed = errors.New("no se pudo cambiar el ajuste")
 
+// ErrUnsupported significa que este sistema no tiene los ajustes de Windows.
+var ErrUnsupported = errors.New("solo disponible en Windows")
+
 // IDs de los ajustes reales que maneja el paquete.
 const (
 	IDTransparency = "transparency"

@@ -1,23 +1,13 @@
-// Package disk lee el espacio de los discos del sistema.
 package disk
 
 import (
 	"fmt"
 	"os"
-	"slices"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
 )
-
-// Usage describe el espacio de un disco, en bytes.
-type Usage struct {
-	Drive string `json:"drive"`
-	Total uint64 `json:"total"`
-	Free  uint64 `json:"free"`
-	// System indica el disco donde está instalado Windows.
-	System bool `json:"system"`
-}
 
 func systemDrive() string {
 	if drive := os.Getenv("SystemDrive"); drive != "" {
@@ -66,23 +56,12 @@ func Fixed() ([]Usage, error) {
 			drives = append(drives, usage)
 		}
 	}
-	slices.SortStableFunc(drives, func(a, b Usage) int {
-		switch {
-		case a.System && !b.System:
-			return -1
-		case b.System && !a.System:
-			return 1
-		}
-		return 0
-	})
+	systemFirst(drives)
 	return drives, nil
 }
 
-// IsFixed indica si drive, como "D:", es un disco fijo de este equipo.
-func IsFixed(drive string) bool {
-	drives, err := Fixed()
-	if err != nil {
-		return false
-	}
-	return slices.ContainsFunc(drives, func(usage Usage) bool { return strings.EqualFold(usage.Drive, drive) })
-}
+// Root es la carpeta raíz de un disco: "D:\" para "D:".
+func Root(drive string) string { return drive + `\` }
+
+// DriveOf devuelve el disco donde está path, como "D:".
+func DriveOf(path string) string { return filepath.VolumeName(path) }

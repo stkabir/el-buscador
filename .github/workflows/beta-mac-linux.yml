@@ -1,0 +1,188 @@
+# Compila los instaladores de Mac y Linux, los prueba y los deja como archivos descargables
+# en la ejecución. Con una etiqueta beta-1.2.3 también crea un prerelease, que no reemplaza a
+# la versión de Windows ni aparece como la más reciente.
+name: Beta Mac y Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mac-linux]
+    tags: ["beta-[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-mac-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compilar (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, name: mac }
+          - { os: ubuntu-24.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Instalar bibliotecas de Linux
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libfuse2t64
+
+      - name: Instalar herramientas
+        run: |
+          corepack enable
+          go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Poner la versión
+        run: |
+          number=0.0.1
+          if [ "$GITHUB_REF_TYPE" = tag ]; then number="${GITHUB_REF_NAME#beta-}"; fi
+          echo "EL_BUSCADOR_VERSION=$number-beta" >> "$GITHUB_ENV"
+          perl -pi -e "s/0\.0\.1/$number/g" build/linux/nfpm/nfpm.yaml build/darwin/Info.plist
+
+      - name: Compilar
+        run: wails3 task ${{ matrix.name == 'mac' && 'darwin:build:universal' || 'linux:build' }}
+
+      # Después de compilar: la app incluye la interfaz ya construida.
+      - name: Probar
+        run: go test . ./internal/... -count=1 -timeout 300s
+
+      - name: Empaquetar para Mac
+        if: matrix.name == 'mac'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          wails3 task darwin:create:app:bundle
+          mv bin/el-buscador.app "bin/El Buscador.app"
+          bash scripts/sign-mac.sh "bin/El Buscador.app"
+          wails3 tool package --format dmg --name "El Buscador" --out bin \
+            --background build/darwin/dmg-background.png --volume-icon build/darwin/icons.icns \
+            --window-width 540 --window-height 380
+          mkdir -p dist
+          mv "bin/El Buscador.dmg" dist/el-buscador-mac.dmg
+          bash scripts/sign-mac.sh dist/el-buscador-mac.dmg
+
+      - name: Abrir la app de Mac
+        if: matrix.name == 'mac'
+        run: bash scripts/smoke-mac.sh dist/el-buscador-mac.dmg captura-mac.png
+
+      - name: Empaquetar para Linux
+        if: matrix.name == 'linux'
+        run: |
+          wails3 task linux:create:deb
+          wails3 task linux:create:appimage
+          mkdir -p dist
+          mv bin/el-buscador.deb dist/el-buscador-linux.deb
+          mv bin/el-buscador-x86_64.AppImage dist/el-buscador-linux.AppImage
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instaladores-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.name == 'mac'
+        with:
+          name: captura-mac
+          path: captura-mac.png
+          if-no-files-found: ignore
+
+  # En un equipo limpio, sin las bibliotecas de desarrollo: así se nota si falta alguna
+  # dependencia.
+  open-linux:
+    name: Abrir en Linux (${{ matrix.package }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [deb, AppImage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: instaladores-linux
+          path: dist
+
+      - name: Instalar la pantalla virtual
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xdotool imagemagick dbus-x11 libfuse2t64
+
+      - name: Abrir el .deb instalado
+        if: matrix.package == 'deb'
+        run: |
+          sudo apt-get install -y ./dist/el-buscador-linux.deb
+          bash scripts/smoke-linux.sh captura.png "El Buscador" el-buscador
+
+      - name: Abrir el AppImage
+        if: matrix.package == 'AppImage'
+        run: |
+          chmod +x dist/el-buscador-linux.AppImage
+          bash scripts/smoke-linux.sh captura.png "El Buscador" dist/el-buscador-linux.AppImage
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: captura-linux-${{ matrix.package }}
+          path: captura.png
+          if-no-files-found: ignore
+
+  release:
+    name: Publicar beta
+    if: github.ref_type == 'tag'
+    needs: [build, open-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: instaladores-*
+          merge-multiple: true
+          path: dist
+
+      - name: Crear el prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'NOTES'
+          Versión de prueba para Mac (macOS 12 o posterior) y Linux (Ubuntu 24.04, Debian 13 o posterior, de 64 bits).
+
+          **Mac:** arrastra la app a Aplicaciones. La primera vez, macOS la bloquea porque aún no está firmada por Apple: ábrela, cierra el aviso y ve a Ajustes del Sistema, Privacidad y seguridad, "Abrir de todos modos". Para que mida todo el disco, actívala también en Acceso total al disco.
+
+          **Linux:** instala el .deb con `sudo apt install ./el-buscador-linux.deb`, o da permiso de ejecución al AppImage y ábrelo.
+
+          No se actualiza sola: las versiones nuevas se publican aquí.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease --latest=false \
+            --title "Beta ${GITHUB_REF_NAME#beta-} para Mac y Linux" --notes-file notes.md

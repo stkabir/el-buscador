@@ -7,27 +7,43 @@ name: "el-buscador"
 arch: ${GOARCH}
 platform: "linux"
 version: "0.0.1"
-section: "default"
-priority: "extra"
-maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
+section: "utils"
+priority: "optional"
+maintainer: "Stay True (https://staytruemx.com)"
 description: "Analizador de disco que explica qué puedes borrar"
-vendor: "El Buscador"
-homepage: "https://wails.io"
-license: "MIT"
+vendor: "Stay True"
+homepage: "https://el-buscador.staytruemx.com"
+license: "GPL-3.0"
 release: "1"
 
 contents:
   - src: "./bin/el-buscador"
-    dst: "/usr/local/bin/el-buscador"
-  - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/el-buscador.png"
+    dst: "/usr/bin/el-buscador"
+    file_info:
+      mode: 0755
+  - src: "./build/linux/icon-512.png"
+    dst: "/usr/share/icons/hicolor/512x512/apps/el-buscador.png"
+    file_info:
+      mode: 0644
   - src: "./build/linux/el-buscador.desktop"
     dst: "/usr/share/applications/el-buscador.desktop"
+    file_info:
+      mode: 0644
+  - src: "./build/linux/apparmor"
+    dst: "/etc/apparmor.d/el-buscador"
+    type: config
+    file_info:
+      mode: 0644
+  - src: "./LICENSE"
+    dst: "/usr/share/doc/el-buscador/copyright"
+    file_info:
+      mode: 0644
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:
   - libgtk-4-1
   - libwebkitgtk-6.0-4
+  - xdg-utils
 
 # Distribution-specific overrides for different package formats
 overrides:

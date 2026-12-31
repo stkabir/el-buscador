@@ -9,14 +9,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-type entryKind int
-
-const (
-	kindFile entryKind = iota
-	kindDir
-	kindLink
-)
-
 const (
 	reparseTagCloudMask = 0xFFFF0FFF
 	reparseTagCloud     = 0x9000001A
@@ -50,20 +42,15 @@ type fileIDBothDirInfo struct {
 	fileName        [1]uint16
 }
 
-type rawEntry struct {
-	name      string
-	attrs     uint32
-	tag       uint32
-	endOfFile int64
-	allocated int64
-	id        int64
-	lastWrite int64
-	// modified es el FILETIME crudo: detecta cambios de menos de un segundo.
-	modified int64
-	// accessed es el último acceso en segundos Unix. En muchos discos Windows
-	// deja de actualizarlo, así que puede parecerse mucho a la modificación.
-	accessed int64
-}
+// fileID es el número de archivo del volumen.
+type fileID int64
+
+// reliable descarta 0 y -1: el sistema de archivos no da un ID confiable.
+func (id fileID) reliable() bool { return id != 0 && id != -1 }
+
+// newDirReader no necesita saber la raíz: en Windows cada carpeta trae lo necesario para
+// decidir si se recorre.
+func newDirReader(string) dirReader { return readDir }
 
 var dirBuffers = sync.Pool{New: func() any {
 	buffer := make([]uint64, dirBufferWords)
@@ -158,7 +145,7 @@ func readDir(path string, visit func(rawEntry)) error {
 					attrs:     info.fileAttributes,
 					endOfFile: info.endOfFile,
 					allocated: info.allocationSize,
-					id:        info.fileID,
+					id:        fileID(info.fileID),
 					lastWrite: fileTimeToUnix(info.lastWriteTime),
 					modified:  info.lastWriteTime,
 					accessed:  fileTimeToUnix(info.lastAccessTime),

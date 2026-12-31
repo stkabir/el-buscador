@@ -2,6 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { focusRing } from "./cleanup";
 import { useI18n } from "./i18n";
+import { folderOf, nameOf, pathKey } from "./system";
 
 // Modos de vista para las listas: la plana de siempre, junta por carpeta o
 // junta por tipo de archivo. Cada pestaña recuerda la última que se usó.
@@ -101,24 +102,16 @@ export function ViewToggle(props: { value: ViewMode; modes: ViewMode[]; onChange
 
 export type EntryGroup<E> = { key: string; label: string; path: string; entries: E[]; total: number };
 
-function nameOf(path: string): string {
-  return path.slice(path.lastIndexOf("\\") + 1);
-}
-
-export function folderOf(path: string): string {
-  const index = path.lastIndexOf("\\");
-  return index > 0 ? path.slice(0, index) : path;
-}
-
 /** Junta por carpeta padre, del grupo más pesado al más ligero. */
 export function byFolder<E extends { path: string; size: number }>(entries: E[]): EntryGroup<E>[] {
   const map = new Map<string, EntryGroup<E>>();
   for (const entry of entries) {
     const folder = folderOf(entry.path);
-    let group = map.get(folder.toLowerCase());
+    const key = pathKey(folder);
+    let group = map.get(key);
     if (!group) {
-      group = { key: folder.toLowerCase(), label: nameOf(folder), path: folder, entries: [], total: 0 };
-      map.set(folder.toLowerCase(), group);
+      group = { key, label: nameOf(folder), path: folder, entries: [], total: 0 };
+      map.set(key, group);
     }
     group.entries.push(entry);
     group.total += entry.size;
@@ -140,7 +133,7 @@ const TYPE_RULES: { key: string; exts: Set<string> }[] = [
   { key: "music", exts: new Set(["mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus", "mid"]) },
   { key: "docs", exts: new Set(["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "epub", "mobi", "md", "csv"]) },
   { key: "archives", exts: new Set(["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso", "cab"]) },
-  { key: "installers", exts: new Set(["exe", "msi", "msix", "appx", "bat", "cmd", "scr"]) },
+  { key: "installers", exts: new Set(["exe", "msi", "msix", "appx", "bat", "cmd", "scr", "pkg", "deb", "rpm", "appimage"]) },
   {
     key: "code",
     exts: new Set(["js", "mjs", "cjs", "ts", "tsx", "jsx", "py", "go", "rs", "rb", "php", "java", "kt", "swift", "c", "cpp", "h", "cs", "json", "xml", "yml", "yaml", "html", "css", "sql", "log", "ini", "cfg", "toml"]),
