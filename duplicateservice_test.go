@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -67,11 +68,16 @@ func searched(t *testing.T, root string, folders ...string) *DuplicateService {
 
 func TestSearchFindsCopiesAndSkipsGeneratedFolders(t *testing.T) {
 	same := dupBytes('a')
+	// Cada sistema guarda en otra carpeta los datos de los programas.
+	programs := "usr/share/a.jpg"
+	if runtime.GOOS == "windows" {
+		programs = "AppData/Local/a.jpg"
+	}
 	root := dupFixture(t, map[string][]byte{
 		"fotos/a.jpg":                   same,
 		"respaldo/a.jpg":                same,
 		"proyecto/node_modules/x/a.jpg": same,
-		"AppData/Local/a.jpg":           same,
+		programs:                        same,
 		".oculta/a.jpg":                 same,
 		"proyecto/dist/a.jpg":           same,
 		"chico/uno.txt":                 []byte("chico"),
